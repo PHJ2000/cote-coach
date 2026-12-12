@@ -229,10 +229,10 @@ async function assertDraft(page){
     if(outcome==='failure')await r.fulfill({status:400,json:{code:'INVALID_INPUT',error:'synthetic fixture failure'}});
     else await r.fulfill({response:await r.fetch()});
    });
-   await review(page,owner.h);await draft(page);await page.locator('[type="submit"]').click();await entered.promise;
+   await review(page,owner.h);await draft(page);await page.locator('[data-retry-registration] [type="submit"]').click();await entered.promise;
    await page.waitForFunction(url=>(window.f2Reads[url]||0)>=3,url);await settled(page);
-   assert.equal(await page.locator('form').getAttribute('aria-busy'),'true','Job update orphaned save');
-   await page.locator('form').evaluate(f=>f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(posts,1);
+   assert.equal(await page.locator('[data-retry-registration]').getAttribute('aria-busy'),'true','Job update orphaned save');
+   await page.locator('[data-retry-registration]').evaluate(f=>f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(posts,1);
    released.resolve();
    if(outcome==='success')await page.getByRole('status').filter({hasText:'예약을 저장했어요'}).waitFor();
    else{
@@ -249,15 +249,15 @@ async function assertDraft(page){
    await review(page,owner.h);await draft(page);
    const before=await page.locator('[data-retry-date-preview]').textContent();assert(before.includes('2026-10-02'));
    let posts=0;page.on('request',r=>{if(r.url().endsWith('/api/v2/retry-plan'))posts++;});
-   await owner.control('advance',{ms:2000});await page.locator('[type="submit"]').click();
-   await page.waitForFunction(()=>!document.querySelector('form')||document.querySelector('form').getAttribute('aria-busy')!=='true');
+   await owner.control('advance',{ms:2000});await page.locator('[data-retry-registration] [type="submit"]').click();
+   await page.waitForFunction(()=>!document.querySelector('[data-retry-registration]')||document.querySelector('[data-retry-registration]').getAttribute('aria-busy')!=='true');
    assert.equal(posts,0,'Unconfirmed new server dates were registered');
    assert.equal(await page.locator('[name="timezone_confirmed"]').isChecked(),false);
    assert.equal(await page.locator('[name="reason"]').inputValue(),'등록 중 입력 보존 검증');
    const after=await page.locator('[data-retry-date-preview]').textContent();assert(after.includes('2026-10-03'));
    await page.locator('[name="timezone_confirmed"]').check();
    const savedResponse=page.waitForResponse(r=>r.url().endsWith('/api/v2/retry-plan')&&r.status()===200);
-   await page.locator('[type="submit"]').click();const saved=await (await savedResponse).json();
+   await page.locator('[data-retry-registration] [type="submit"]').click();const saved=await (await savedResponse).json();
    assert.deepEqual(saved.plan.items.map(i=>i.due_date),['2026-10-03','2026-10-05','2026-10-09']);
    assert.equal(posts,1);record.observed={before,after,posts,saved_dates:saved.plan.items.map(i=>i.due_date)};
   });
@@ -277,7 +277,7 @@ async function assertDraft(page){
    record.injectedError='/api/v2/retry-plan';let posts=0;
    await page.route('**/api/v2/retry-plan',async r=>{if(++posts===1)await owner.control('advance',{ms:2000});await r.fallback();});
    const responsePromise=page.waitForResponse(r=>r.url().endsWith('/api/v2/retry-plan'));
-   await page.locator('[type="submit"]').click();const response=await responsePromise,dto=await response.json();
+   await page.locator('[data-retry-registration] [type="submit"]').click();const response=await responsePromise,dto=await response.json();
    assert.equal(response.status(),400);assert.equal(dto.code,'ANCHOR_DATE_CHANGED');assert.equal(dto.expected_anchor_date,'2026-10-01');
    await page.locator('[data-retry-date-preview]').filter({hasText:'2026-10-03'}).waitFor();
    assert.equal(await page.locator('[name="timezone_confirmed"]').isChecked(),false);
@@ -285,10 +285,10 @@ async function assertDraft(page){
    assert.equal(await page.locator('[name="timezone"]').inputValue(),'Asia/Seoul');
    assert.equal(await page.locator('[data-retry-view="registration"]').getByText('예약을 저장했어요',{exact:false}).count(),0);
    assert.equal((await owner.api('/api/v2/retries')).upcoming.length,0,'Guard mock wrote a plan');
-   await page.locator('[type="submit"]').click();await settled(page);assert.equal(posts,1,'Automatic/unconfirmed retry was sent');
+   await page.locator('[data-retry-registration] [type="submit"]').click();await settled(page);assert.equal(posts,1,'Automatic/unconfirmed retry was sent');
    await page.locator('[name="timezone_confirmed"]').check();
    const savedResponse=page.waitForResponse(r=>r.url().endsWith('/api/v2/retry-plan')&&r.status()===200);
-   await page.locator('[type="submit"]').click();const saved=await(await savedResponse).json();
+   await page.locator('[data-retry-registration] [type="submit"]').click();const saved=await(await savedResponse).json();
    assert.equal(posts,2);assert.deepEqual(saved.plan.items.map(i=>i.due_date),['2026-10-03','2026-10-05','2026-10-09']);
    record.observed={preview_dates:expected,http_status:response.status(),first_code:dto.code,first_expected:dto.expected_anchor_date,posts,saved_dates:saved.plan.items.map(i=>i.due_date)};
   });
@@ -304,8 +304,8 @@ async function assertDraft(page){
    let posts=0;page.on('request',r=>{if(r.url().endsWith('/api/v2/retry-plan'))posts++;});
    await review(page,owner.h);await draft(page);
    await page.locator('[data-retry-registration-status]').filter({hasText:'서버의 날짜 확인 기능'}).waitFor();
-   assert.equal(await page.locator('[type="submit"]').isDisabled(),true);
-   await page.locator('form').evaluate(f=>f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));await settled(page);
+   assert.equal(await page.locator('[data-retry-registration] [type="submit"]').isDisabled(),true);
+   await page.locator('[data-retry-registration]').evaluate(f=>f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));await settled(page);
    assert.equal(posts,0);assert.equal(await page.locator('[name="reason"]').inputValue(),'등록 중 입력 보존 검증');
    record.observed={capability,posts,reason_preserved:true};
   });
@@ -318,12 +318,12 @@ async function assertDraft(page){
     if(committed){await r.fulfill({json:{...saved,created:false}});return;}
     await r.fallback();
    });
-   await review(page,owner.h);await draft(page);await page.locator('[type="submit"]').click();
+   await review(page,owner.h);await draft(page);await page.locator('[data-retry-registration] [type="submit"]').click();
    await page.locator('[data-retry-registration-status]').filter({hasText:'서버에 연결하지 못했어요'}).waitFor();
    assert.equal(bodies[0].expected_anchor_date,'2026-10-01');
    await owner.control('advance',{ms:2000});await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
    await page.locator('[data-retry-date-preview]').filter({hasText:'2026-10-03'}).waitFor();
-   await page.locator('[type="submit"]').click();
+   await page.locator('[data-retry-registration] [type="submit"]').click();
    if(committed){
     await page.getByRole('status').filter({hasText:'이미 저장된 예약이에요'}).waitFor();
     assert.deepEqual(bodies[1],bodies[0]);assert.equal(bodies.length,2);
@@ -333,7 +333,7 @@ async function assertDraft(page){
     assert.deepEqual(bodies[1],bodies[0]);assert.equal(await page.locator('[name="timezone_confirmed"]').isChecked(),false);
     assert.equal((await owner.api('/api/v2/retries')).upcoming.length,0);
     await page.locator('[name="timezone_confirmed"]').check();
-    await page.locator('[type="submit"]').click();await page.getByRole('status').filter({hasText:'예약을 저장했어요'}).waitFor();
+    await page.locator('[data-retry-registration] [type="submit"]').click();await page.getByRole('status').filter({hasText:'예약을 저장했어요'}).waitFor();
     assert.equal(bodies[2].expected_anchor_date,'2026-10-02');assert.equal(bodies.length,3);
    }
    record.observed={committed,bodies,same_retry_body:true,plan_id:saved?.plan.id};
@@ -347,16 +347,16 @@ async function assertDraft(page){
     await owner.control('advance',{ms:2000});failClock=fallbackFails;
     await r.fulfill({status:400,json:{code:'ANCHOR_DATE_CHANGED',server_now:'INVALID_CLOCK',preview:[{offset_days:1,due_date:'2026-99-99'}]}});
    });
-   await review(page,owner.h);await draft(page);const before=clockGets;await page.locator('[type="submit"]').click();
+   await review(page,owner.h);await draft(page);const before=clockGets;await page.locator('[data-retry-registration] [type="submit"]').click();
    if(fallbackFails){
     await page.locator('[data-retry-registration-status]').filter({hasText:'서버의 날짜 확인 기능'}).waitFor();
-    assert.equal(await page.locator('[type="submit"]').isDisabled(),true);
+    assert.equal(await page.locator('[data-retry-registration] [type="submit"]').isDisabled(),true);
     failClock=false;await page.locator('[data-retry-clock-refresh]').click();
    }
    await page.locator('[data-retry-date-preview]').filter({hasText:'2026-10-03'}).waitFor();
    assert(clockGets>=before+2,'Malformed error did not request a fresh clock');
    assert.equal(await page.locator('[name="reason"]').inputValue(),'등록 중 입력 보존 검증');assert.equal(await page.locator('[name="timezone_confirmed"]').isChecked(),false);assert.equal(posts,1);
-   await page.locator('[name="timezone_confirmed"]').check();await page.locator('[type="submit"]').click();
+   await page.locator('[name="timezone_confirmed"]').check();await page.locator('[data-retry-registration] [type="submit"]').click();
    await page.getByRole('status').filter({hasText:'예약을 저장했어요'}).waitFor();assert.equal(posts,2);
    record.observed={fallbackFails,clockGets,posts,reason_preserved:true};
   });
@@ -364,13 +364,13 @@ async function assertDraft(page){
    await owner.control('clock',{now:Date.parse('2026-10-01T14:59:59Z')});let posts=0;const expected=[];
    record.injectedError='/api/v2/retry-plan';
    await page.route('**/api/v2/retry-plan',async r=>{expected.push(JSON.parse(r.request().postData()).expected_anchor_date);if(++posts<=2)await owner.control('advance',{ms:posts===1?2000:86400000});await r.fallback();});
-   await review(page,owner.h);await draft(page);await page.locator('[type="submit"]').click();
+   await review(page,owner.h);await draft(page);await page.locator('[data-retry-registration] [type="submit"]').click();
    await page.locator('[data-retry-date-preview]').filter({hasText:'2026-10-03'}).waitFor();assert.equal(await page.locator('[name="timezone_confirmed"]').isChecked(),false);
-   await page.locator('[name="timezone_confirmed"]').check();await page.locator('[type="submit"]').click();
+   await page.locator('[name="timezone_confirmed"]').check();await page.locator('[data-retry-registration] [type="submit"]').click();
    await page.locator('[data-retry-date-preview]').filter({hasText:'2026-10-04'}).waitFor();assert.equal(await page.locator('[name="timezone_confirmed"]').isChecked(),false);
    assert.equal(posts,2);assert.equal(await page.locator('[name="reason"]').inputValue(),'등록 중 입력 보존 검증');
-   await page.locator('[type="submit"]').click();await settled(page);assert.equal(posts,2);
-   await page.locator('[name="timezone_confirmed"]').check();await page.locator('[type="submit"]').click();await page.getByRole('status').filter({hasText:'예약을 저장했어요'}).waitFor();
+   await page.locator('[data-retry-registration] [type="submit"]').click();await settled(page);assert.equal(posts,2);
+   await page.locator('[name="timezone_confirmed"]').check();await page.locator('[data-retry-registration] [type="submit"]').click();await page.getByRole('status').filter({hasText:'예약을 저장했어요'}).waitFor();
    assert.deepEqual(expected,['2026-10-01','2026-10-02','2026-10-03']);assert.equal(posts,3);record.observed={posts,expected};
   });
   await test(browser,'R2-003: late anchor error cannot replace a resumed retry workspace',async({owner,page,record})=>{
@@ -378,7 +378,7 @@ async function assertDraft(page){
    await page.route('**/api/v2/retry-plan',async r=>{posts++;const input=JSON.parse(r.request().postData());entered.resolve();await released.promise;
     await r.fulfill({status:400,json:{code:'ANCHOR_DATE_CHANGED',expected_anchor_date:input.expected_anchor_date,current_anchor_date:'2026-10-02',timezone:input.timezone,server_now:Date.parse('2026-10-01T15:00:01Z'),preview:[1,3,7].map(offset_days=>({offset_days,due_date:'2026-10-'+String(2+offset_days).padStart(2,'0')}))}});
    });
-   await review(page,owner.h);await draft(page);await page.locator('[type="submit"]').click();await entered.promise;
+   await review(page,owner.h);await draft(page);await page.locator('[data-retry-registration] [type="submit"]').click();await entered.promise;
    const plan=(await owner.api('/api/v2/retry-plan',{source_sid:owner.h.source_sid,pid:owner.h.pid,reason:owner.h.sentinels.reason,timezone:'Asia/Seoul'})).plan;
    await owner.control('advance',{ms:86400000});const sid=(await owner.api('/api/v2/retry-start',{item_id:plan.items[0].id,kind:'single',mode:'training',duration:40,resources:'none'})).session.id;
    await page.locator('[data-action="review-home"]').click();await page.locator('[data-retry-action="resume"]').click();await page.locator('.ws .monaco-editor').waitFor();

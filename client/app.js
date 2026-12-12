@@ -1,8 +1,9 @@
 import './style.css';
+import {localChoice,bindLocalChoice,sessionPrivacy,selfReviewPanel,bindSelfReview} from './self-review.js';
 import {formatSessionClock} from './session-clock.js';
 import {createWorkspaceCoach} from './workspace-coach.js';
 import {createEditor,syncEditorTheme} from './editor.js';
-import {prepareCapture,makeRecorder,stash,pending,drain,uid,retryUnstored} from './recording.js';
+import {allowRecordingUploads,prepareCapture,makeRecorder,stash,pending,drain,uid,retryUnstored} from './recording.js';
 import {createSegmentPlayback} from './segment-playback.js';
 import {createRetryApi,createRetryListController,renderRetryList,renderRetryRegistration,bindRetryRegistration,renderRetryComparison,retryErrorMessage,buildRetryStartPayload} from './retries.js';
 import {$,$$,esc,fmt,date,day,getSaved,save,icon,btn,tag,level,empty,toast,confirmBox,theme,setTheme} from './ui.js';
@@ -21,13 +22,13 @@ const resourceLabel={none:'자료 금지','java-docs':'Java 공식 문서',searc
 const modeLabel=m=>m==='exam'?'실전':'훈련';
 
 /* ───────────── App shell ───────────── */
-function healthSummary(){const items=[health?.java,health?.ide,health?.speech,health?.codex];const ok=items.filter(Boolean).length;return {ok,total:items.length,all:ok===items.length};}
+function healthSummary(){const items=health?.local_only?[health?.java]:[health?.java,health?.ide,health?.speech,health?.codex];const ok=items.filter(Boolean).length;return {ok,total:items.length,all:ok===items.length};}
 function rail(){
  const h=healthSummary();
  return `<aside class="rail"><a class="brand" href="#" data-route="home" aria-label="코테 연습실 홈"><span class="mark">c<b>/</b></span><span class="brand-text">코테 연습실<small>Cote Practice Lab</small></span></a>
  <button type="button" class="btn primary rail-cta" data-action="setup">${icon('plus')} 새 연습<kbd>N</kbd></button>
  <nav class="rail-nav" aria-label="주요 메뉴">${routes.map(([r,i,t])=>`<button type="button" class="nav ${route===r?'selected':''}" data-route="${r}" ${route===r?'aria-current="page"':''}>${icon(i,17)}<span>${t}</span></button>`).join('')}</nav>
- <div class="rail-foot"><button type="button" class="env ${h.all?'ok':'warn'}" data-route="settings"><span class="env-dot"></span>${h.all?'모든 환경 준비됨':`환경 ${h.ok}/${h.total} 준비`}<small>기록은 이 컴퓨터에만 저장돼요</small></button>
+ <div class="rail-foot"><button type="button" class="env ${h.all?'ok':'warn'}" data-route="settings"><span class="env-dot"></span>${h.all?(health?.local_only?'로컬 연습 준비됨':'모든 환경 준비됨'):`환경 ${h.ok}/${h.total} 준비`}<small>기록은 이 컴퓨터에만 저장돼요</small></button>
  <button type="button" class="icon-btn" data-action="theme" aria-label="테마 전환" title="테마 전환">${icon(theme()==='light'?'moon':'sun',17)}</button></div></aside>
  <nav class="tabbar" aria-label="주요 메뉴">${routes.map(([r,i,t])=>`<button type="button" class="${route===r?'selected':''}" data-route="${r}">${icon(i,19)}<span>${t}</span></button>`).join('')}</nav>`;
 }
@@ -53,9 +54,9 @@ function problemCard(p){
  const first=p.description.split('\n')[0];
  return `<article class="problem-card"><div class="pc-top">${level(p.level)}<span class="pc-source">${esc(p.source)}</span></div><h3>${esc(p.title)}</h3><p>${esc(first).slice(0,110)}${first.length>110?'…':''}</p><div class="pc-foot"><button type="button" class="btn sm" data-practice="${esc(p.id)}">연습 ${icon('right',13)}</button></div></article>`;
 }
-function sessionStatus(s){return s.status==='active'?['진행 중','live']:s.report?['복기 완료','pass']:['복기 대기','wait'];}
+function sessionStatus(s){return s.status==='active'?['진행 중','live']:s.report||s.self_reviewed?['복기 완료','pass']:['복기 대기','wait'];}
 function sessionRows(sessions){
- return `<ul class="session-list">${sessions.map(s=>{const [label,tone]=sessionStatus(s);return `<li><button type="button" class="session-row" data-session="${s.id}"><span class="sr-mode ${s.mode}">${s.mode==='exam'?icon('target',16):icon('spark',16)}</span><span class="sr-main"><strong>${esc(s.title)}</strong><small>${modeLabel(s.mode)} · ${s.duration}분 · ${s.problem_count}문제 · 실행 ${s.runs}회</small></span><span class="sr-date">${date(s.started)}</span><span class="status ${tone}">${label}</span><span class="sr-go">${s.status==='active'?'이어 하기':'열기'} ${icon('right',13)}</span></button></li>`;}).join('')}</ul>`;
+ return `<ul class="session-list">${sessions.map(s=>{const [label,tone]=sessionStatus(s);return `<li><button type="button" class="session-row" data-session="${s.id}"><span class="sr-mode ${s.mode}">${s.mode==='exam'?icon('target',16):icon('spark',16)}</span><span class="sr-main"><strong>${esc(s.title)}</strong><small>${modeLabel(s.mode)}${s.local_only?' · 로컬':''} · ${s.duration}분 · ${s.problem_count}문제 · 실행 ${s.runs}회</small></span><span class="sr-date">${date(s.started)}</span><span class="status ${tone}">${label}</span><span class="sr-go">${s.status==='active'?'이어 하기':'열기'} ${icon('right',13)}</span></button></li>`;}).join('')}</ul>`;
 }
 function heatmap(sessions){
  // 12 weeks of practice days, Monday-first columns.
@@ -68,15 +69,15 @@ function heatmap(sessions){
 /* ───────────── Home ───────────── */
 function home(){
  const s=dashboard.stats,active=dashboard.sessions.find(s=>s.status==='active'),recs=dashboard.recommendations,top=recs[0];
- const waiting=dashboard.sessions.filter(s=>s.status!=='active'&&!s.report).length;
- shell(`${pageHead(day(Date.now()),'정답까지의 과정을, 실력으로.','풀고, 돌아보고, 다음 문제에 적용해요. 코드와 실행, 목소리와 화면이 같은 시간축에 남습니다.')}
+ const waiting=dashboard.sessions.filter(s=>s.status!=='active'&&!s.report&&!s.self_reviewed).length;
+ shell(`${pageHead(day(Date.now()),'정답까지의 과정을, 실력으로.','코드와 실행, 생각 메모를 한 시간축에 남기고 다음 풀이에 적용하세요.')}
  ${active?`<div class="banner live"><span class="pulse"></span><div><strong>진행 중인 연습이 있어요</strong><span>${esc(active.title)} · ${modeLabel(active.mode)} ${active.duration}분</span></div><button type="button" class="btn primary sm" data-session="${active.id}">이어 하기 ${icon('right',13)}</button></div>`:''}
  <div id="retry-home"></div>
- ${!active&&waiting?`<div class="banner"><span class="banner-icon">${icon('chat',16)}</span><div><strong>복기를 기다리는 연습 ${waiting}개</strong><span>막힌 순간을 Codex와 짚어 보면 다음 연습이 선명해져요.</span></div><button type="button" class="btn sm" data-route="history">기록 보기 ${icon('right',13)}</button></div>`:''}
+ ${!active&&waiting?`<div class="banner"><span class="banner-icon">${icon('chat',16)}</span><div><strong>복기를 기다리는 연습 ${waiting}개</strong><span>기록을 열고 다시 시도할 행동을 적어 보세요.</span></div><button type="button" class="btn sm" data-route="history">기록 보기 ${icon('right',13)}</button></div>`:''}
  <div class="home-grid">
   <section class="card hero">${top?`<p class="eyebrow accent">${icon('bolt',13)} 오늘의 추천</p><div class="hero-title">${level(top.problem.level)}<h2>${esc(top.problem.title)}</h2></div><p class="hero-reason">${esc(recommendationReason(top))}</p><p class="hero-desc">${esc(top.problem.description.split('\n')[0])}</p>
    <div class="hero-actions"><button type="button" class="btn primary" data-practice="${esc(top.problem.id)}" data-mode="training">${icon('spark',15)} 훈련으로 풀기</button><button type="button" class="btn" data-practice="${esc(top.problem.id)}" data-mode="exam">${icon('target',15)} 실전으로 풀기</button></div>
-   <div class="hero-modes"><div><b>훈련</b> 자동완성 · 요청 시 힌트 · 마감 후 추가 풀이</div><div><b>실전</b> 기본 편집 · 개입 없음 · 마감 시 자동 제출</div></div>`:empty('추천할 문제가 없어요','문제 라이브러리에서 문제를 가져와 보세요.')}</section>
+   <div class="hero-modes"><div><b>훈련</b> ${health?.ide?'자동완성':'기본 편집'}${health?.local_only?'':' · 요청 시 힌트'} · 마감 후 추가 풀이</div><div><b>실전</b> 기본 편집 · 개입 없음 · 마감 시 자동 제출</div></div>`:empty('추천할 문제가 없어요','문제 라이브러리에서 문제를 가져와 보세요.')}</section>
   <section class="card stats-card"><div class="card-head"><h2>나의 기록</h2><span class="muted">첫 풀이 기준</span></div>
    <div class="kpis">${[['완료한 연습',s.sessions,'회'],['풀어본 문제',s.problems,'문제'],['독립 해결',s.independent,'문제'],['연습한 날',s.days,'일']].map(([t,v,u])=>`<div class="kpi"><span>${t}</span><strong>${v}<small>${u}</small></strong></div>`).join('')}</div>
    ${heatmap(dashboard.sessions)}<p class="fine">독립 해결은 시간 안에 힌트 없이 제출까지 통과한 문제예요.</p></section>
@@ -85,7 +86,7 @@ function home(){
   <section class="card"><div class="card-head"><h2>다음에 풀어볼 문제</h2><button type="button" class="text-btn" data-route="library">전체 ${icon('right',13)}</button></div>
    ${recs.slice(1,5).map(x=>`<button type="button" class="rec-row" data-practice="${esc(x.problem.id)}">${level(x.problem.level)}<span><strong>${esc(x.problem.title)}</strong><small>${esc(recommendationReason(x))}</small></span>${icon('right',14)}</button>`).join('')||'<p class="muted">추천이 더 없어요.</p>'}</section>
   <section class="card routine"><div class="card-head"><h2>하루 3시간 루틴</h2>${tag('제안','accent')}</div>
-   ${[['90','새 문제 집중 풀이','Lv.1 확인 + Lv.2 도전'],['30','Codex와 구간별 복기','막힌 이유를 함께 확인'],['60','약점 교정과 재적용','작은 연습 → 다른 문제']].map(([m,t,d],i)=>`<div class="routine-row"><span class="step">${i+1}</span><div><strong>${t}</strong><small>${d}</small></div><span class="mins">${m}분</span></div>`).join('')}
+   ${[['90','새 문제 집중 풀이','Lv.1 확인 + Lv.2 도전'],['30','구간별 복기','막힌 이유와 다음 행동 정리'],['60','약점 교정과 재적용','작은 연습 → 다른 문제']].map(([m,t,d],i)=>`<div class="routine-row"><span class="step">${i+1}</span><div><strong>${t}</strong><small>${d}</small></div><span class="mins">${m}분</span></div>`).join('')}
    <div class="routine-bar"><i style="flex:90"></i><i style="flex:30"></i><i style="flex:60"></i></div><p class="fine">의무 일정이 아니에요. 기록과 컨디션에 맞춰 조정하세요.</p></section>
  </div>
  <section class="card"><div class="card-head"><h2>최근 연습</h2><button type="button" class="text-btn" data-route="history">모두 ${icon('right',13)}</button></div>${dashboard.sessions.length?sessionRows(dashboard.sessions.slice(0,5)):empty('첫 번째 연습을 시작해 보세요','완성된 코드뿐 아니라, 그 코드에 도착한 과정까지 남겨요.',btn(`${icon('plus',14)} 새 연습`,'setup','primary sm'))}</section>
@@ -116,28 +117,32 @@ function prepareRetry(itemId){
  shell(`${pageHead('Retry practice','재도전 준비','이전 코드·해설·태그와 등록 이유를 보지 않고 다시 풀어요.',btn('대시보드','retry-home','sm'))}
   <section class="card"><h2>${esc(card.title)}</h2><p class="fine">Lv.${esc(card.level)} · 등록일 +${esc(card.offset_days)}일 회차 · 예정일 ${esc(card.due_date)} · ${esc(card.timezone)}</p>
   <p class="fine">한 문제로 고정해요. 원본의 연습 조건이 기본값이며 바꾸면 완료 후 비교에 표시해요.</p>
-  <div class="field"><span>코치 개입</span>${seg('mode',[['training','훈련'],['exam','실전']],d.mode)}</div>
+  <div class="field"><span>연습 방식</span>${seg('mode',[['training','훈련'],['exam','실전']],d.mode)}</div>
   <div class="field"><span>제한 시간</span><label class="custom-min"><input id="duration" type="number" min="5" max="300" value="${esc(d.duration)}" aria-label="제한 시간(분)">분</label></div>
   <div class="field"><span>외부 자료</span>${seg('resources',[['none','사용 금지'],['java-docs','Java 공식 문서'],['search','자유 검색']],d.resources)}</div>
+  ${localChoice(health?.local_only)}
   <details class="model-box"><summary>분석·힌트 모델 <span id="model-summary" class="muted"></span></summary><div id="setup-model-fields">${modelFields('setup-')}</div>${btn('모델 목록 새로고침','setup-models','sm')}</details>
-  <p id="retry-setup-summary" class="fine"></p><p class="fine">시작하면 화면·마이크 권한을 요청해요. 현재 코테 연습실 탭을 선택하세요.</p>
+  <p id="retry-setup-summary" class="fine"></p><p class="fine capture-instructions">시작하면 화면·마이크 권한을 요청해요. 현재 코테 연습실 탭을 선택하세요.</p>
   ${btn('녹화 준비 후 재도전 시작','retry-start','primary lg')}<p id="retry-start-status" role="status" aria-live="polite"></p></section>`);
- fillEfforts('setup-');updateSetupSummary();$('#main').setAttribute('tabindex','-1');$('#main').focus();
+ bindLocalChoice();fillEfforts('setup-');updateSetupSummary();$('#main').setAttribute('tabindex','-1');$('#main').focus();
 }
 async function startRetry(){
  const card=retrySetupCard,target=$('[data-action="retry-start"]'),generation=captureGeneration;
  if(!card||!target||target.disabled)return;
- const d=buildRetryStartPayload({item_id:card.item_id,kind:'single',mode:radio('mode'),duration:Number($('#duration').value),resources:radio('resources'),...selectedModel('setup-')});
+ const d=buildRetryStartPayload({item_id:card.item_id,kind:'single',mode:radio('mode'),duration:Number($('#duration').value),resources:radio('resources'),...selectedModel('setup-'),...sessionPrivacy()});
  if(!health?.java)throw new Error('Docker Java 실행 환경을 먼저 준비해 주세요.');
  target.disabled=true;const label=target.innerHTML;let capture;
  try{
-  capture=await prepareCapture();
-  if(route!=='retry-setup'||generation!==captureGeneration){capture.stream.getTracks().forEach(t=>t.stop());return;}
+  if(!d.local_only)capture=await prepareCapture();
+  if(route!=='retry-setup'||generation!==captureGeneration){capture?.stream.getTracks().forEach(t=>t.stop());return;}
   target.textContent='재도전 시작 중…';const result=await retriesApi().start(d),s=result.session;
-  if(route!=='retry-setup'||generation!==captureGeneration){capture.stream.getTracks().forEach(t=>t.stop());return;}
-  if(s.status==='completed'){capture.stream.getTracks().forEach(t=>t.stop());await openReview(s.id);return;}
+  if(route!=='retry-setup'||generation!==captureGeneration){capture?.stream.getTracks().forEach(t=>t.stop());return;}
+  if(s.status==='completed'){capture?.stream.getTracks().forEach(t=>t.stop());await openReview(s.id);return;}
+  if(!result.created&&d.local_only&&!s.local_only){
+   throw new Error('이미 녹화 방식으로 시작한 회차예요. 대시보드에서 기존 연습을 확인하세요.');
+  }
   if(!result.created)await applyUnsentCode(s);
-  if(route!=='retry-setup'||generation!==captureGeneration){capture.stream.getTracks().forEach(t=>t.stop());return;}
+  if(route!=='retry-setup'||generation!==captureGeneration){capture?.stream.getTracks().forEach(t=>t.stop());return;}
   openWorkspace(s,capture);
   if(result.payload_mismatch)toast('이미 시작한 회차예요. 처음 저장한 연습 조건으로 이어갑니다.');
   if(result.ide_warning)toast('Java 편집 지원 준비: '+result.ide_warning);
@@ -212,23 +217,27 @@ function historyView(){
 }
 function renderHistory(){
  const list=dashboard.sessions.filter(s=>historyFilter==='all'||sessionStatus(s)[1]===historyFilter);
- $('#history-list').innerHTML=list.length?sessionRows(list):empty(dashboard.sessions.length?'해당하는 기록이 없어요':'아직 기록이 없어요','연습을 종료하면 녹화와 코드 이력이 이곳에 남아요.');
+ $('#history-list').innerHTML=list.length?sessionRows(list):empty(dashboard.sessions.length?'해당하는 기록이 없어요':'아직 기록이 없어요','연습을 종료하면 코드와 실행 이력을 여기서 다시 볼 수 있어요.');
 }
 
 /* ───────────── Models & settings ───────────── */
 function modelFields(prefix=''){const saved=getSaved('lab-model',{});return `<div class="two-fields"><label class="field"><span>코치 모델</span><select id="${prefix}model" class="model-select">${modelInfo.models.length?'<option value="">모델을 선택하세요</option>'+modelInfo.models.map(m=>`<option value="${esc(m.model)}" ${m.model===(session?.model||saved.model)?'selected':''}>${esc(m.displayName||m.model)}</option>`).join(''):'<option value="">모델 목록을 불러오세요</option>'}</select></label><label class="field"><span>추론 수준</span><select id="${prefix}effort" class="effort-select"></select></label></div>`;}
 function fillEfforts(prefix=''){const select=$('#'+prefix+'model'),out=$('#'+prefix+'effort');if(!select||!out)return;const m=modelInfo.models.find(m=>m.model===select.value),saved=getSaved('lab-model',{});const desired=session?.model===select.value?session.effort:saved.model===select.value?saved.effort:m?.defaultReasoningEffort;out.innerHTML=(m?.supportedReasoningEfforts||[]).map(e=>`<option value="${esc(e.reasoningEffort)}" ${e.reasoningEffort===desired?'selected':''}>${esc(e.reasoningEffort)}</option>`).join('');updateModelSummary();}
 function selectedModel(prefix=''){const value={model:$('#'+prefix+'model')?.value||'',effort:$('#'+prefix+'effort')?.value||''};if(value.model&&value.effort)save('lab-model',value);return value;}
-async function loadModels(){try{modelInfo=await api('/api/v2/models');modelError='';}catch(e){modelError=e.message;modelInfo={models:[]};}return modelInfo;}
+async function loadModels(){if(health?.local_only)return modelInfo;try{modelInfo=await api('/api/v2/models');modelError='';}catch(e){modelError=e.message;modelInfo={models:[]};}return modelInfo;}
 function settings(){
  const rows=[['Java 21 격리 실행','Docker · 네트워크 차단 · 메모리 제한',health?.java],['Java IDE 자동완성','Eclipse JDT 언어 서버',health?.ide],['로컬 한국어 음성 전사','Whisper small · CPU',health?.speech],['Codex CLI','ChatGPT 로그인으로 코칭',health?.codex]];
- shell(`${pageHead('Settings','연결과 보관','기록은 이 컴퓨터에 보관하고, 코칭은 연결된 Codex 계정을 사용해요.')}
+ shell(`${pageHead('Settings','연결과 보관',health?.local_only?'로컬 전용 모드입니다. 녹화와 외부 코칭은 꺼져 있어요.':'기록은 이 컴퓨터에 보관하고, 코칭은 연결된 Codex 계정을 사용해요.')}
  <div class="settings-grid">
   <section class="card"><div class="card-head"><h2>실행 환경</h2>${tag('LOCAL','pass')}</div><ul class="checklist">${rows.map(([t,d,v])=>`<li class="${v?'ok':'warn'}"><span class="check-icon">${icon(v?'check':'alert',14)}</span><div><strong>${t}</strong><small>${d}</small></div><span class="status ${v?'pass':'wait'}">${v?'준비됨':'확인 필요'}</span></li>`).join('')}</ul></section>
   <section class="card"><div class="card-head"><h2>화면 테마</h2></div><div class="theme-pick">${[['dark','다크','moon'],['light','라이트','sun']].map(([k,t,i])=>`<button type="button" class="theme-opt ${theme()===k?'on':''}" data-set-theme="${k}"><span class="swatch ${k}"><i></i><i></i><i></i></span>${icon(i,15)} ${t}</button>`).join('')}</div><p class="fine">에디터 색상도 함께 바뀌어요. 이 브라우저에만 저장돼요.</p></section>
   <section class="card wide"><div class="card-head"><div><h2>Codex 모델 · 추론 수준</h2><p class="muted">선택한 설정을 임의로 다른 모델로 바꾸지 않아요.</p></div>${btn(`${icon('refresh',14)} 새로고침`,'models','sm')}</div>${modelFields('settings-')}<p class="fine ${modelError?'error-text':''}">${esc(modelError||'기존 ChatGPT 로그인에 연결돼요. 분석 요청마다 Codex 사용량을 소모하며, 별도 API로 자동 전환하지 않아요.')}</p><div class="row-end">${btn('기본값으로 저장','save-model','primary')}</div><details class="plain"><summary>계정이 제공한 사용 한도 정보</summary><pre class="code-block">${esc(JSON.stringify(modelInfo.limits||'확인할 수 없음',null,2))}</pre></details></section>
   <section class="card wide"><div class="card-head"><h2>기록 보관과 백업</h2></div><p class="muted">원본 영상·녹음·코드·보고서는 자동 삭제하지 않아요. ZIP에는 데이터베이스와 원본 녹화 조각이 들어 있어요.</p><code class="path">${esc(health?.data_dir||'data/lab')}</code><div class="row-gap"><a class="btn" href="/api/v2/backup" download>${icon('download',15)} 전체 기록 백업</a>${btn(`${icon('refresh',14)} 미전송 기록 다시 보내기`,'retry-outbox')}<a class="btn" href="/dist/recovery.html" target="_blank" rel="noopener">미전송 기록 백업</a></div><p class="fine">복원 방법은 README의 ‘데이터와 백업’을 참고하세요.</p></section>
  </div>`);
+ if(health?.local_only){
+  $('#settings-model')?.closest('section')?.remove();
+  $$('.checklist li').slice(1).forEach(item=>item.remove());
+ }
  fillEfforts('settings-');
 }
 
@@ -242,16 +251,17 @@ function setup(preselected,presetMode){
  const ids=preselected?[preselected]:[dashboard.recommendations[0]?.problem.id].filter(Boolean);const pref=getSaved('lab-setup',{});
  showModal(`<div class="sheet-head"><div><p class="eyebrow">New practice</p><h2>연습 준비</h2></div><button type="button" class="icon-btn" data-action="close" aria-label="닫기">${icon('x',18)}</button></div>
  <div class="sheet-body"><div class="sheet-col">
-  <div class="field"><span>코치 개입</span>${seg('mode',[['training','훈련','Java 자동완성 · 요청 시 힌트 · 마감 후 추가 풀이'],['exam','실전','기본 편집 · 풀이 중 개입 없음 · 마감 시 자동 제출']],presetMode||pref.mode||'exam')}</div>
+  <div class="field"><span>연습 방식</span>${seg('mode',[['training','훈련',(health?.ide?'Java 자동완성':'기본 편집')+' · 마감 후 추가 풀이'],['exam','실전','기본 편집 · 풀이 중 개입 없음 · 마감 시 자동 제출']],presetMode||pref.mode||'exam')}</div>
   <div class="field"><span>연습 단위</span>${seg('kind',[['single','한 문제 집중'],['mock','모의 코테 (최대 5문제)']],'single')}</div>
   <div class="field"><span>제한 시간</span><div class="duration">${[20,30,40,60,90].map(m=>`<button type="button" class="chip ${m===(pref.duration||40)?'on':''}" data-minutes="${m}">${m}분</button>`).join('')}<label class="custom-min"><input id="duration" type="number" min="5" max="300" value="${pref.duration||40}" aria-label="제한 시간(분)">분</label></div></div>
   <div class="field"><span>외부 자료</span>${seg('resources',[['none','사용 금지'],['java-docs','Java 공식 문서'],['search','자유 검색']],pref.resources||'none')}</div>
+  ${localChoice(health?.local_only)}
   <details class="model-box" ${modelInfo.models.length&&!getSaved('lab-model',{}).model?'open':''}><summary><span>${icon('spark',14)} 분석·힌트 모델</span><span id="model-summary" class="muted"></span></summary><div id="setup-model-fields">${modelFields('setup-')}</div><button type="button" class="text-btn" data-action="setup-models">${icon('refresh',13)} 목록 새로고침</button></details>
  </div><div class="sheet-col">
   <div class="field"><span>연습할 문제 <em id="pick-count"></em></span><label class="search small">${icon('search',14)}<input id="pick-search" type="search" placeholder="문제 검색" aria-label="문제 검색"></label><div class="problem-picker">${dashboard.problems.map(p=>`<label class="pick" data-title="${esc(p.title.toLowerCase())}"><input type="checkbox" name="problem" value="${p.id}" ${ids.includes(p.id)?'checked':''}><span class="pick-box">${icon('check',12)}</span><span class="pick-title">${esc(p.title)}</span>${level(p.level)}</label>`).join('')}</div></div>
  </div></div>
  <div class="sheet-foot"><div class="rec-note">${icon('video',16)}<p>시작하면 화면·마이크 권한을 요청해요. <strong>현재 코테 연습실 탭</strong>을 선택하세요. 접근법을 정할 때, 막혔을 때 생각을 짧게 말해 보세요.</p></div><div class="foot-actions"><span id="setup-summary" class="setup-summary"></span>${btn(`녹화 준비 후 시작 ${icon('right',15)}`,'start','primary lg')}</div></div>`,'sheet');
- fillEfforts('setup-');updateSetupSummary();
+ bindLocalChoice();fillEfforts('setup-');updateSetupSummary();
 }
 function updateModelSummary(){const el=$('#model-summary');if(!el)return;const m=$('#setup-model')?.value,e=$('#setup-effort')?.value;el.textContent=m?`${modelInfo.models.find(x=>x.model===m)?.displayName||m} · ${e}`:'나중에 선택해도 돼요';}
 function updateSetupSummary(){
@@ -261,7 +271,7 @@ function updateSetupSummary(){
  el.innerHTML=`${modeLabel(radio('mode'))} · ${Number($('#duration').value)||0}분 · ${n}문제 · ${resourceLabel[radio('resources')]}`;
  $$('[data-minutes]').forEach(b=>b.classList.toggle('on',b.dataset.minutes===$('#duration').value));
 }
-async function start(){const target=$('[data-action="start"]');const ids=$$('[name="problem"]:checked').map(x=>x.value);if(!ids.length)throw new Error('문제를 선택하세요.');if(radio('kind')==='single'&&ids.length!==1)throw new Error('한 문제 연습은 하나만 선택하세요.');if(ids.length>5)throw new Error('모의 코테는 최대 5문제까지 선택할 수 있어요.');if(!health?.java)throw new Error('Docker Java 실행 환경을 먼저 준비해 주세요.');const d={problem_ids:ids,kind:radio('kind'),mode:radio('mode'),resources:radio('resources'),duration:Number($('#duration').value),...selectedModel('setup-')};save('lab-setup',{mode:d.mode,duration:d.duration,resources:d.resources});target.disabled=true;const originalLabel=target.innerHTML;let capture;try{capture=await prepareCapture();target.textContent=d.mode==='training'?'Java 편집기 준비 중…':'연습 시작 중…';session=await api('/api/v2/start',d);serverOffset=session.now-Date.now();$('#modal').close();openWorkspace(session,capture);if(session.ide_warning)toast('Java 편집 지원 준비: '+session.ide_warning);}catch(e){capture?.stream.getTracks().forEach(t=>t.stop());throw e;}finally{target.disabled=false;target.innerHTML=originalLabel;}}
+async function start(){const target=$('[data-action="start"]');const ids=$$('[name="problem"]:checked').map(x=>x.value);if(!ids.length)throw new Error('문제를 선택하세요.');if(radio('kind')==='single'&&ids.length!==1)throw new Error('한 문제 연습은 하나만 선택하세요.');if(ids.length>5)throw new Error('모의 코테는 최대 5문제까지 선택할 수 있어요.');if(!health?.java)throw new Error('Docker Java 실행 환경을 먼저 준비해 주세요.');const d={problem_ids:ids,kind:radio('kind'),mode:radio('mode'),resources:radio('resources'),duration:Number($('#duration').value),...selectedModel('setup-'),...sessionPrivacy()};save('lab-setup',{mode:d.mode,duration:d.duration,resources:d.resources});target.disabled=true;const originalLabel=target.innerHTML;let capture;try{if(!d.local_only)capture=await prepareCapture();target.textContent=d.mode==='training'?'Java 편집기 준비 중…':'연습 시작 중…';session=await api('/api/v2/start',d);serverOffset=session.now-Date.now();$('#modal').close();openWorkspace(session,capture);if(session.ide_warning)toast('Java 편집 지원 준비: '+session.ide_warning);}catch(e){capture?.stream.getTracks().forEach(t=>t.stop());throw e;}finally{target.disabled=false;target.innerHTML=originalLabel;}}
 
 /* ───────────── Workspace ───────────── */
 function elapsed(){return Math.max(0,elapsedBase+performance.now()-perfStart);}
@@ -279,6 +289,7 @@ function setSaveStatus(text,tone=''){const el=$('#save-status');if(!el)return;el
 async function flush(){await eventQueue;await retryUnstored();let error;try{await drain();}catch(e){error=e;}await eventQueue;await retryUnstored();const left=(await pending()).filter(x=>x.url.includes(session.id)||x.body?.includes?.(session.id));if(left.length)throw error||new Error('아직 전송하지 못한 기록이 있어요. 연결을 확인하고 다시 시도하세요.');}
 function recordingState(state,reason=''){
  const pill=$('#record-status'),help=$('#recording-help');if(!pill)return;
+ if(session?.local_only){pill.className='rec-pill local';pill.textContent='로컬 연습';if(help)help.hidden=true;return;}
  pill.className='rec-pill '+(state==='recording'?'on':'off');
  pill.innerHTML=state==='recording'?'<span class="rec-dot"></span>녹화 중':`<button type="button" class="text-btn" data-action="reconnect" ${state==='connecting'||finishing||(deadlineHandled&&session?.mode==='exam')?'disabled':''}>${icon('video',13)} ${state==='connecting'?'화면공유 선택 중…':deadlineHandled&&session?.mode==='exam'?'마감됨':'녹화 이어하기'}</button>`;
  if(help){help.hidden=state==='recording';help.innerHTML=`<div><strong>${state==='connecting'?'현재 코테 연습실 탭을 선택해 주세요.':'지금은 화면과 음성이 녹화되지 않아요.'}</strong><p>${esc(reason||'앞서 저장된 녹화는 보존돼요. 녹화 이어하기를 누르고 화면공유를 다시 선택하면 같은 연습에 새 구간으로 저장해요. 중단된 시간은 복구되지 않아요.')}</p></div>`;}
@@ -291,6 +302,7 @@ function attachRecorder(capture){
  recordingState('recording');
 }
 function reconnectRecording(){
+ if(session?.local_only)return Promise.resolve();
  if(captureTask)return captureTask;
  if(finishing||(deadlineHandled&&session?.mode==='exam')||route!=='workspace'||session?.status!=='active'||recorder?.recorder.state==='recording')return Promise.resolve();
  const sid=session.id,generation=captureGeneration;recordingState('connecting');
@@ -309,8 +321,9 @@ function reconnectRecording(){
 const layout=()=>getSaved('lab-layout',{left:380,right:330,out:34,hideLeft:false,hideRight:false});
 function applyLayout(){const l=layout(),ws=$('.ws');if(!ws)return;ws.style.setProperty('--left',l.left+'px');ws.style.setProperty('--right',l.right+'px');ws.style.setProperty('--out',l.out+'%');ws.classList.toggle('hide-left',!!l.hideLeft);ws.classList.toggle('hide-right',!!l.hideRight);}
 function openWorkspace(s,capture){
+ if(s.local_only&&capture){capture.stream.getTracks().forEach(t=>t.stop());capture=null;}
  cleanup();finishing=false;stopTask=null;session=s;route='workspace';pid=s.problems[0].id;serverOffset=s.now-Date.now();perfStart=performance.now();elapsedBase=s.now-s.started;deadlineHandled=!!s.deadline_codes;document.body.classList.add('in-workspace');
- const training=s.mode==='training';
+ const training=s.mode==='training',assist=training&&health?.ide!==false;
  $('#app').innerHTML=`<div class="ws" data-pane="code">
  <header class="ws-top">
   <div class="ws-left"><button type="button" class="icon-btn" data-action="toggle-left" aria-label="문제 패널 접기/펼치기" title="문제 패널">${icon('panelLeft',17)}</button><span class="mark small">c<b>/</b></span><span class="mode-chip ${s.mode}">${training?icon('spark',13):icon('target',13)}${modeLabel(s.mode)}</span></div>
@@ -319,12 +332,12 @@ function openWorkspace(s,capture){
   <div class="time-bar"><i id="time-progress"></i></div>
  </header>
  <aside id="recording-help" class="recording-help" role="status" hidden></aside>
- <nav class="ws-panes" aria-label="화면 전환"><button type="button" data-pane-tab="statement">${icon('file',15)} 문제</button><button type="button" class="on" data-pane-tab="code">${icon('code',15)} 코드</button><button type="button" data-pane-tab="coach">${icon(training?'spark':'pen',15)} ${training?'코치':'메모'}</button></nav>
+ <nav class="ws-panes" aria-label="화면 전환"><button type="button" data-pane-tab="statement">${icon('file',15)} 문제</button><button type="button" class="on" data-pane-tab="code">${icon('code',15)} 코드</button><button type="button" data-pane-tab="coach">${icon(training?'spark':'pen',15)} ${training&&!s.local_only?'코치':'메모'}</button></nav>
  <div class="ws-body">
   <section class="ws-statement" aria-label="문제 설명"><div id="statement"></div></section>
   <div class="splitter v" data-split="left" role="separator" aria-orientation="vertical" aria-label="문제 패널 크기"></div>
   <section class="ws-code coding-pane">
-   <div class="code-bar"><span class="file-name">${icon('file',14)} Solution.java <em>Java 21</em></span><span class="assist">${training?'자동완성 · 매개변수 안내 · 오류 표시':'기본 편집 지원'}</span><span id="code-status" class="code-status">준비됨</span>
+   <div class="code-bar"><span class="file-name">${icon('file',14)} Solution.java <em>Java 21</em></span><span class="assist">${assist?'자동완성 · 매개변수 안내 · 오류 표시':'기본 편집 지원'}</span><span id="code-status" class="code-status">준비됨</span>
     <div class="run-actions"><button type="button" class="btn sm" data-action="run" title="예제 실행 (Ctrl+')">${icon('play',13)} 실행<kbd>Ctrl '</kbd></button><button type="button" class="btn primary sm" data-action="submit" title="제출 · 전체 채점 (Ctrl+Shift+Enter)">${icon('send',13)} 제출</button></div></div>
    <div id="editor"></div>
    <div class="splitter h" data-split="out" role="separator" aria-orientation="horizontal" aria-label="결과 패널 크기"></div>
@@ -334,10 +347,11 @@ function openWorkspace(s,capture){
   <aside id="workspace-coach" class="ws-coach inline-coach" aria-label="풀이 중 코치와 생각 기록"></aside>
  </div></div>`;
  applyLayout();
- editor=createEditor($('#editor'),{sid:s.id,pid,code:s.codes[pid],training,api,onChange:(code,changes)=>{s.codes[pid]=code;record('code',{code,changes});setCodeStatus('수정됨');},onCursor:position=>record('cursor',position),error:m=>toast('Java 편집 지원: '+m),commands:{run:()=>runSafe(false),submit:()=>runSafe(true)}});
+ editor=createEditor($('#editor'),{sid:s.id,pid,code:s.codes[pid],training:assist,api,onChange:(code,changes)=>{s.codes[pid]=code;record('code',{code,changes});setCodeStatus('수정됨');},onCursor:position=>record('cursor',position),error:m=>toast('Java 편집 지원: '+m),commands:{run:()=>runSafe(false),submit:()=>runSafe(true)}});
  workspaceCoach=createWorkspaceCoach({el:$('#workspace-coach'),session:s,api,flush,record,waitJob:id=>watchJob(id,null,false),getPid:()=>pid,focusEditor:()=>editor?.editor.focus(),models:modelInfo.models});
  statement();$('#run-output').innerHTML=runOutput('코드를 작성하고 실행해 보세요. 실행과 오류도 풀이 과정에 기록돼요.');
  if(capture)attachRecorder(capture);
+ else if(s.local_only)recordingState('local');
  else{recordingState('stopped');record('recording_gap',{reason:'새로고침 또는 연습 재진입 · 재연결 전까지 미디어 없음'});}
  clock=setInterval(updateClock,250);updateClock();save('lab-active',s.id);
 }
@@ -474,6 +488,7 @@ function recordingGaps(){
 }
 function renderRecordingSegments(){
  const el=$('#recording-segments');if(!el)return;
+ if(session.local_only)return;
  const screens=screenRecordings();
  el.innerHTML=`<div class="recording-toolbar"><strong>녹화 ${screens.length}구간</strong>${screens.some(m=>m.playable)?btn('처음부터 이어보기','replay-all','sm'):''}${btn('미전송 기록 다시 확인','refresh-recordings','sm ghost')}</div><p class="fine">각 구간을 시간순으로 이어 재생해요. 녹화되지 않은 시간은 건너뛰며 복구된 영상으로 표시하지 않아요.</p><div class="recording-segment-list">${screens.map((m,i)=>`<button type="button" class="chip" data-seek="${m.start_ms}" ${m.playable?'':'disabled'}>구간 ${i+1} · ${fmt(m.start_ms)}–${m.end_ms==null?'종료 미확인':fmt(m.end_ms)}${m.status==='complete'?'':' · '+esc(recordingStates[m.status]||m.status)}</button>`).join('')}</div>${recordingGaps().map(g=>`<button type="button" class="recording-gap-link" data-seek="${g.start_ms}">${gapTime(g.start_ms)}–${gapTime(g.end_ms)} · ${gapLabels[g.kind]||'녹화 범위 확인 필요'}</button>`).join('')}`;
 }
@@ -501,20 +516,20 @@ async function openReview(id,intent=navigationGeneration){
  if(generation!==navigationGeneration)return;
  session=s;route='review';serverOffset=session.now-Date.now();save('lab-active',null);document.body.classList.add('in-review');
  const end=reviewEnd();pid=session.problems[0].id;reviewTime=0;const hints=session.messages.filter(m=>m.kind==='hint');const hasVideo=session.media.some(m=>m.kind==='screen'&&m.playable);
- $('#app').innerHTML=`<div class="review">
+ $('#app').innerHTML=`<div class="review ${s.local_only?'local-review':''}">
  <header class="rv-top"><button type="button" class="btn ghost sm" data-action="review-home">${icon('left',14)} 대시보드</button><div class="rv-title"><h1>${esc(session.title)}</h1><div class="rv-meta"><span class="mode-chip ${session.mode}">${modeLabel(session.mode)}</span><span>${date(session.started)}</span><span>${session.duration}분</span><span>${resourceLabel[session.resources]}</span></div></div><div class="rv-actions">${btn(`${icon('mic',14)} 음성 전사`,'transcribe','sm')}${btn(`${icon('download',14)} 기록 JSON`,'export-evidence','sm ghost')}<button type="button" class="icon-btn" data-action="theme" aria-label="테마 전환">${icon(theme()==='light'?'moon':'sun',17)}</button></div></header>
  <div class="rv-body">
   <div class="rv-main">
    <section class="metrics" aria-label="풀이 과정에서 확인한 사실">${metricsHtml()}</section>
    <div id="retry-registrations">${session.problems.map((p,index)=>`<div id="retry-registration-${index}"></div>`).join('')}</div>
    ${session.retry?'<div id="retry-comparison"></div>':''}
-   <section class="card player"><div class="video-box" id="video-box">${hasVideo?'<video id="replay-video" controls preload="metadata"></video><div id="replay-gap" class="replay-gap" hidden></div>':empty('저장된 녹화가 없어요','브라우저의 미전송 기록을 복구하거나 코드 이력으로 복기할 수 있어요.')}</div>
+   <section class="card player"><div class="video-box" id="video-box">${s.local_only?'로컬 연습 · 시간축에서 코드와 실행 결과를 확인하세요.':hasVideo?'<video id="replay-video" controls preload="metadata"></video><div id="replay-gap" class="replay-gap" hidden></div>':empty('저장된 녹화가 없어요','브라우저의 미전송 기록을 복구하거나 코드 이력으로 복기할 수 있어요.')}</div>
     <div class="timeline"><div class="tl-head"><span id="replay-clock" class="tl-clock">00:00</span><span class="tl-end">/ ${fmt(end)}</span><div class="tl-legend"><span><i class="run"></i>실행</span><span><i class="submit"></i>제출</span><span><i class="pass"></i>통과</span><span><i class="fail"></i>실패</span><span><i class="hint"></i>힌트</span><span><i class="note"></i>메모</span><span><i class="speech"></i>발언</span></div></div>
      <div class="tl-track"><div id="tl-markers">${timelineMarkers(end)}</div><input type="range" id="timeline" min="0" max="${end}" value="0" step="1000" aria-label="연습 시간축"><div class="tl-fill" id="tl-fill"></div></div></div>
     <div class="replay-tools"><select id="replay-problem" aria-label="다시 볼 문제">${session.problems.map(p=>`<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select>${btn(`${icon('camera',14)} 이 장면 첨부`,'frame','sm')}<div id="frame-list" class="frame-list"></div></div>
     <div id="recording-segments" class="recording-segments"></div><p id="playback-state" class="fine" role="status"></p>
     <div id="replay-caption" class="replay-caption">시각을 선택하면 그때의 코드와 발언을 확인할 수 있어요.</div><div id="recording-notice">${recordingNotice()}</div></section>
-   <section class="card tabs-card"><div class="tabs" role="tablist">${[['code','그때의 코드','code'],['events','사건 기록','history'],['speech','말로 남긴 생각','mic'],...(hints.length?[['hints',`힌트 ${hints.length}`,'bulb']]:[])].map(([k,t,i],n)=>`<button type="button" role="tab" class="${n===0?'on':''}" data-tab="${k}">${icon(i,14)} ${t}</button>`).join('')}</div>
+   <section class="card tabs-card"><div class="tabs" role="tablist">${[['code','그때의 코드','code'],['events','사건 기록','history'],...(s.local_only?[]:[['speech','말로 남긴 생각','mic']]),...(hints.length?[['hints',`힌트 ${hints.length}`,'bulb']]:[])].map(([k,t,i],n)=>`<button type="button" role="tab" class="${n===0?'on':''}" data-tab="${k}">${icon(i,14)} ${t}</button>`).join('')}</div>
     <div data-panel="code"><pre id="replay-code" class="replay-code"></pre><div id="replay-result"></div></div>
     <div data-panel="events" hidden><div class="panel-tools"><label class="inline-check"><input type="checkbox" id="show-edits"> 코드 수정 포함</label></div><div id="event-list" class="event-list"></div></div>
     <div data-panel="speech" hidden><div class="panel-tools"><p class="muted">로컬 전사 결과예요. 틀린 인식은 직접 고칠 수 있어요.</p>${btn('전사문 저장','save-transcript','sm')}</div><div id="transcript-list"></div></div>
@@ -522,6 +537,7 @@ async function openReview(id,intent=navigationGeneration){
    </section>
   </div>
   <aside class="rv-side">
+   ${selfReviewPanel(s)}
    <div id="report-area">${reportHtml(session.report)}</div>
    <section class="card coach-card"><div class="card-head"><div class="coach-title"><span class="coach-avatar">${icon('spark',15)}</span><div><h2>Codex와 함께 복기</h2><span class="muted">질문 → 답변 → 보고서</span></div></div></div>
     <details class="model-box" ${session.model?'':'open'}><summary><span>${icon('spark',14)} 모델</span><span id="review-model-summary" class="muted">${esc(session.model?`${session.model} · ${session.effort}`:'선택 필요')}</span></summary>${modelFields('review-')}</details>
@@ -532,6 +548,11 @@ async function openReview(id,intent=navigationGeneration){
     <p class="fine">분석할 때 코드·로그·전사문·첨부 장면이 Codex에 전달돼요. 영상 전체를 자동으로 해석하지는 않아요.</p></section>
   </aside>
  </div></div>`;
+ bindSelfReview(s,api);
+ if(s.local_only){
+  $('.coach-card').hidden=true;
+  if(!s.report)$('#report-area').hidden=true;
+ }
  fillEfforts('review-');renderEvents();renderTranscripts();setupPlayback();renderRecordingSegments();seek(0);
  await refreshRetryReview();
  if(generation!==navigationGeneration||route!=='review'||session?.id!==id)return;
@@ -575,7 +596,7 @@ async function transcribe(){
  try{const {job_id}=await api('/api/v2/transcribe',{sid:session.id});await watchJob(job_id);session=await api('/api/v2/session/'+session.id);renderTranscripts();refreshMarkers();showTab('speech');seek(reviewTime);toast(session.transcription_state?.detail||`전사 ${session.transcripts.length}구간을 저장했어요.`);}
  finally{b.disabled=false;b.innerHTML=label;coachBusy(false);}
 }
-async function voiceReply(){const b=$('[data-action="voice"]');if(voice){b.disabled=true;b.textContent='음성 인식 중…';try{const segment=await voice.stop();voice=null;await drain();const {job_id}=await api('/api/v2/transcribe',{sid:session.id,kind:'voice',segment});const result=await watchJob(job_id);$('#reply').value+=($('#reply').value?'\n':'')+result.text;toast('인식된 내용을 확인·수정한 뒤 답변을 보내세요.');}finally{b.disabled=false;b.classList.remove('recording');b.innerHTML=`${icon('mic',14)} 음성으로 답하기`;}}else{const stream=await navigator.mediaDevices.getUserMedia({audio:true});voice=makeRecorder(stream,{sid:session.id,kind:'voice',start:0,status:()=>{}});b.classList.add('recording');b.innerHTML=`${icon('stop',14)} 녹음 종료 · 텍스트로`;}}
+async function voiceReply(){if(session?.local_only)return;const b=$('[data-action="voice"]');if(voice){b.disabled=true;b.textContent='음성 인식 중…';try{const segment=await voice.stop();voice=null;await drain();const {job_id}=await api('/api/v2/transcribe',{sid:session.id,kind:'voice',segment});const result=await watchJob(job_id);$('#reply').value+=($('#reply').value?'\n':'')+result.text;toast('인식된 내용을 확인·수정한 뒤 답변을 보내세요.');}finally{b.disabled=false;b.classList.remove('recording');b.innerHTML=`${icon('mic',14)} 음성으로 답하기`;}}else{const stream=await navigator.mediaDevices.getUserMedia({audio:true});voice=makeRecorder(stream,{sid:session.id,kind:'voice',start:0,status:()=>{}});b.classList.add('recording');b.innerHTML=`${icon('stop',14)} 녹음 종료 · 텍스트로`;}}
 
 /* ───────────── Actions & events ───────────── */
 function toggleTheme(next=theme()==='light'?'dark':'light'){setTheme(next);syncEditorTheme();$$('[data-action="theme"]').forEach(b=>b.innerHTML=icon(next==='light'?'moon':'sun',17));$$('[data-set-theme]').forEach(b=>b.classList.toggle('on',b.dataset.setTheme===next));}
@@ -598,7 +619,10 @@ async function action(name,t){
  if(name==='replay-all')return playback?.first();
  if(name==='replay-next')return playback?.next(reviewTime);
  if(name==='refresh-recordings'){await drain();return openReview(session.id);}
- if(name==='review-home'){if(currentJob)throw new Error('진행 중인 작업을 마치거나 중단한 뒤 이동해 주세요.');if(voice)throw new Error('음성 녹음을 먼저 종료하세요.');session=null;return navigate('home');}
+ if(name==='review-home'){if(currentJob)throw new Error('진행 중인 작업을 마치거나 중단한 뒤 이동해 주세요.');if(voice)throw new Error('음성 녹음을 먼저 종료하세요.');if ($('#self-review-form')?.dataset.dirty==='true' && !await confirmBox({
+  title:'복기를 저장하지 않고 나갈까요?',body:'작성 중인 직접 복기 내용은 사라집니다.',ok:'저장하지 않고 나가기'
+ }))return;
+ session=null;return navigate('home');}
  if(name==='transcribe')return transcribe();
  if(name==='save-transcript'){const segments=session.transcripts.map((s,i)=>({...s,text:$(`[data-transcript="${i}"]`).value}));await api('/api/v2/transcript',{sid:session.id,segments});session.transcripts=segments;refreshMarkers();toast('수정한 전사문을 저장했어요.');return;}
  if(name==='export-evidence'){const data=await api('/api/v2/evidence/'+session.id);const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`practice-${session.id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
@@ -676,12 +700,12 @@ async function applyUnsentCode(s){
 }
 window.addEventListener('blur',()=>{if(route==='workspace')record('blur');});window.addEventListener('focus',()=>{if(route==='workspace')record('focus');});
 document.addEventListener('paste',e=>{if(route==='workspace'&&e.target.closest('.coding-pane'))record('paste',{characters:e.clipboardData?.getData('text').length||0});});
-window.addEventListener('online',()=>drain().catch(e=>toast(e.message)));
+window.addEventListener('online',()=>health&&drain().catch(e=>toast(e.message)));
 // Best effort only: browsers may terminate before the final chunk/stop is saved.
 window.addEventListener('pagehide',()=>{captureGeneration++;if(recorder)void recorder.stop().catch(()=>{});});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&recorder?.recorder.state==='recording')try{recorder.recorder.requestData();}catch{}});
-window.addEventListener('beforeunload',e=>{if(route==='workspace'||voice){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(route==='workspace'||voice||$('#self-review-form')?.dataset.dirty==='true'){e.preventDefault();e.returnValue='';}});
 $('#modal').addEventListener('cancel',e=>{if(voice)e.preventDefault();});
 $('#modal').addEventListener('click',e=>{if(e.target===$('#modal')&&!voice)$('#modal').close();});
-async function boot(){try{[dashboard,health]=await Promise.all([api('/api/v2/dashboard'),api('/api/v2/health')]);home();loadModels().then(()=>{if(route==='settings')settings();if($('#setup-model-fields')){$('#setup-model-fields').innerHTML=modelFields('setup-');fillEfforts('setup-');}});drain().catch(()=>toast('미전송 기록이 있어요. 설정에서 다시 보낼 수 있어요.'));}catch(e){$('#app').innerHTML=`<div class="boot"><div class="mark">c<b>/</b></div><h2>연습실에 연결하지 못했어요</h2><p>${esc(e.message)}</p><p class="muted"><code>./run.sh</code>로 서버를 실행한 뒤 새로고침하세요.</p></div>`;}}
+async function boot(){try{[dashboard,health]=await Promise.all([api('/api/v2/dashboard'),api('/api/v2/health')]);allowRecordingUploads(!health.local_only);home();loadModels().then(()=>{if(route==='settings')settings();if($('#setup-model-fields')){$('#setup-model-fields').innerHTML=modelFields('setup-');fillEfforts('setup-');}});drain().catch(()=>toast('미전송 기록이 있어요. 설정에서 다시 보낼 수 있어요.'));}catch(e){$('#app').innerHTML=`<div class="boot"><div class="mark">c<b>/</b></div><h2>연습실에 연결하지 못했어요</h2><p>${esc(e.message)}</p><p class="muted"><code>./run.sh</code>로 서버를 실행한 뒤 새로고침하세요.</p></div>`;}}
 boot();

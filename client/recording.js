@@ -8,12 +8,23 @@ export async function stash(item){item={...item,order:item.order||Date.now()};un
 export async function retryUnstored(){for(const item of [...unstored.values()])await stash(item);}
 async function remove(id){const d=await db();await new Promise((resolve,reject)=>{const tx=d.transaction('items','readwrite');tx.objectStore('items').delete(id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});}
 export async function pending(){const d=await db();return new Promise((resolve,reject)=>{const r=d.transaction('items').objectStore('items').getAll();r.onsuccess=()=>resolve(r.result.sort((a,b)=>(a.order||0)-(b.order||0)));r.onerror=()=>reject(r.error);});}
-let draining=null;
+let draining=null, recordingUploadsAllowed=true;
+export function allowRecordingUploads(allowed) {
+ recordingUploadsAllowed = allowed;
+}
+function deferred(item) {
+ if(recordingUploadsAllowed)return false;
+ if(item.url.split('?')[0]==='/api/v2/upload')return true;
+ if(item.url!=='/api/v2/events'||typeof item.body!=='string')return false;
+ try {
+  return JSON.parse(item.body).events.some(e=>e.kind.startsWith('recording_')||e.kind==='reconnect');
+ } catch {return false;}
+}
 export function drain(status=()=>{}){
  if(draining)return draining;
  let task;
  task=(async()=>{const failed=new Map();try{
-  while(true){const items=(await pending()).filter(item=>!failed.has(item.id));if(!items.length)break;
+  while(true){const items=(await pending()).filter(item=>!failed.has(item.id)&&!deferred(item));if(!items.length)break;
    for(let i=0;i<items.length;i++){
     const item=items[i],controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
     try{

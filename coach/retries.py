@@ -500,7 +500,8 @@ def link_started_session(con, item_id, session):
             reconcile(con, plan["id"], session.get("started", existing["started"]))
             response = {"created": False, "session": existing}
             keys = ("mode", "kind", "duration", "resources", "model", "effort")
-            if any(key in session and session[key] != existing.get(key, "") for key in keys):
+            if (any(key in session and session[key] != existing.get(key, "") for key in keys)
+                    or session.get("local_only", False) != existing.get("local_only", False)):
                 response["payload_mismatch"] = True
             return response
         now_ms = session.get("started")

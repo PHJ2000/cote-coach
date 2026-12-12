@@ -281,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if LAB and LAB.local_only:
+            self.send_header("Permissions-Policy", "microphone=(), camera=(), display-capture=()")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(raw)
@@ -304,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             attempts = all_attempts()
             self.send(200, {"attempts": list(reversed(ordered(attempts))), "summary": summary(attempts), "reviews": reviews(attempts),
-                            "config": {"ai_ready": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
+                            "config": {"ai_ready": not (LAB and LAB.local_only) and bool(os.environ.get("OPENAI_API_KEY", "").strip()),
                                        "languages": LANGUAGES, "tags": TAGS, "blockers": BLOCKERS}})
         elif path == "/api/export":
             self.send(200, {"version": 1, "exported_at": datetime.now().isoformat(), "attempts": all_attempts()})
@@ -320,6 +322,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed():
+            return
+        if LAB and LAB.local_only and urlsplit(self.path).path == "/api/analyze":
+            self.send(403, {"error":"로컬 전용 모드에서는 외부 분석을 사용하지 않습니다."})
             return
         if LAB:
             from coach.http import post
@@ -378,13 +383,16 @@ def main():
     global LAB
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--local-only", action="store_true", help="화면 녹화와 외부 코칭 없이 실행")
     args = parser.parse_args()
     load_env()
     init_db()
     from coach.service import Lab
-    LAB = Lab()
+    LAB = Lab(local_only=args.local_only)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     try:
+        if args.local_only:
+            print("로컬 전용 · 코치 연결과 화면·마이크 녹화를 사용하지 않습니다.", flush=True)
         print("Java 편집 지원 준비 중…", flush=True)
         try:
             LAB.ide.warmup()

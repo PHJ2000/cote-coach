@@ -5,8 +5,11 @@ for dependency in python3 node npm docker curl tar; do
   command -v "$dependency" >/dev/null || { echo "필요한 도구: $dependency" >&2; exit 1; }
 done
 docker info >/dev/null
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
+if ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+  .venv/bin/python -m ensurepip --upgrade
+fi
+.venv/bin/python -m pip install -r requirements.txt
 npm ci
 npm run build
 docker pull eclipse-temurin:21-jdk

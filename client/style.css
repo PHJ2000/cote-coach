@@ -726,3 +726,18 @@ strong.pass{color:var(--pass)}strong.fail{color:var(--fail)}
  .coach-actions{grid-template-columns:1fr 1fr}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* Local practice does not require a microphone, a recording or an AI account. */
+.local-choice{display:flex;align-items:flex-start;gap:10px;background:var(--surface-2);border:1px solid var(--line-2);padding:12px;border-radius:var(--r);cursor:pointer;font-size:14px}
+.local-choice input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.local-choice small{display:block;color:var(--text-2);line-height:1.55;margin-top:4px}
+.local-choice:has(input:checked){border-color:var(--accent-line);background:var(--accent-soft)}
+.self-review form{display:grid;gap:14px;margin-top:14px}
+.self-review .field textarea{resize:vertical;min-height:72px;line-height:1.6}
+.self-review .fine{color:var(--text-2)}
+.rec-pill.local{color:var(--pass);background:var(--pass-soft)}
+.review.local-review .video-box{height:auto;aspect-ratio:auto;min-height:0;padding:16px;background:var(--surface-2);color:var(--text-2);font-size:14px}
+.review.local-review [data-action=transcribe],.review.local-review [data-action=frame],
+.review.local-review [data-tab=speech],.review.local-review .speech-lane,.review.local-review .tl-legend span:last-child,
+.review.local-review #recording-segments,.review.local-review #replay-caption,.review.local-review #recording-notice{display:none}
+#workspace-coach [hidden],.sheet [hidden],.review [hidden]{display:none!important}

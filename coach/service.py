@@ -30,7 +30,8 @@ def retry_lifecycle(fn):
     return locked
 
 class Lab:
-    def __init__(self):
+    def __init__(self, *, local_only=False):
+        self.local_only=local_only
         st.init();self.codex=CodexCoach(st.DATA);self.speech=Speech(st.ROOT);self.ide=JavaIDE(st.ROOT,st.DATA)
         self.jobs={};self.jobs_lock=threading.Lock();self.timers={};self.deadline_lock=threading.Lock();self.media_lock=threading.Lock()
         # Acquisition order: lifecycle RLock -> deadline_lock -> SQLite.
@@ -89,21 +90,30 @@ class Lab:
         for level in range(6):
             g=[v for v in seen.values() if v['level']==level]
             if g:cohorts.append({'level':level,'count':len(g),'independent_rate':round(100*sum(v['independent'] for v in g)/len(g)),'median_minutes':round(statistics.median(v['minutes'] for v in g),1),'average_hints':round(statistics.mean(v['hints'] for v in g),1)})
-        history=[{k:s.get(k) for k in ['id','title','started','ended','status','mode','kind','duration','resources','report','model','effort']}|{'problem_count':len(s['problems']),'runs':len(s['runs'])} for s in sessions]
+        history=[{k:s.get(k) for k in ['id','title','started','ended','status','mode','kind','duration','resources','report','model','effort']}|{'problem_count':len(s['problems']),'runs':len(s['runs']),'local_only':s.get('local_only',False),'self_reviewed':bool(s.get('self_review'))} for s in sessions]
         return {'cohorts':cohorts,'sessions':history,'problems':[public_problem(p) for p in problems],'recommendations':recommendations,'weaknesses':tags,'reports':reports[:5],'stats':{'sessions':len(completed),'problems':len(seen),'independent':sum(v['passed'] and not v['hints'] for v in seen.values()),'days':len({s['started']//86400000 for s in completed})}}
     def health(self):
         try:docker=subprocess.run(['docker','image','inspect',run_java.__globals__['IMAGE']],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4).returncode==0
         except Exception:docker=False
-        return {'java':docker,'ide':(st.ROOT/'runtime/jdtls/plugins').exists() and (st.ROOT/'runtime/jdk25/bin/java').exists(),'speech':bool(importlib.util.find_spec('faster_whisper')) and any((st.ROOT/'runtime/whisper').glob('*/snapshots/*/model.bin')),'codex':bool(shutil.which('codex')),'data_dir':str(st.DATA)}
-    @staticmethod
-    def session_settings(d,count):
+        return {'local_only':self.local_only,'java':docker,'ide':(st.ROOT/'runtime/jdtls/plugins').exists() and (st.ROOT/'runtime/jdk25/bin/java').exists(),'speech':bool(importlib.util.find_spec('faster_whisper')) and any((st.ROOT/'runtime/whisper').glob('*/snapshots/*/model.bin')),'codex':not self.local_only and bool(shutil.which('codex')),'data_dir':str(st.DATA)}
+    def session_settings(self,d,count):
         if d.get('mode') not in {'exam','training'} or d.get('kind') not in {'single','mock'} or d.get('resources') not in {'none','java-docs','search'}:raise ValueError('연습 설정을 확인하세요.')
         if d['kind']=='single' and count!=1:raise ValueError('한 문제 연습은 문제 하나만 선택하세요.')
         duration=d.get('duration')
         if type(duration) is not int or not 5<=duration<=300:raise ValueError('제한 시간은 5~300분입니다.')
-        return {k:d[k] for k in ('mode','kind','resources','duration')}|{'model':str(d.get('model',''))[:100],'effort':str(d.get('effort',''))[:30]}
+        requested = d.get('local_only', False)
+        if type(requested) is not bool:
+            raise ValueError('로컬 연습 설정을 확인하세요.')
+        local = self.local_only or requested
+        return {k:d[k] for k in ('mode','kind','resources','duration')} | {
+            'model': '' if local else str(d.get('model',''))[:100],
+            'effort': '' if local else str(d.get('effort',''))[:30],
+            'local_only':local,
+        }
     def prepare_session(self,sid,problems,settings):
         ide_warning=None
+        if (settings.get('local_only') and not (st.ROOT/'runtime/jdtls/plugins').exists()):
+            return None
         if settings['mode']=='training':
             try:
                 for p in problems:self.ide.prepare('s'+sid+'_'+p['id'],p['starter'])
@@ -113,7 +123,7 @@ class Lab:
         return ide_warning
     @staticmethod
     def fresh_session(sid,problems,settings,start):
-        return {'id':sid,'title':('모의 코테' if len(problems)>1 else problems[0]['title']),'started':start,'ended':None,'status':'active',**settings,'deadline':start+settings['duration']*60000,'deadline_codes':None,'problems':copy.deepcopy(problems),'codes':{p['id']:p['starter'] for p in problems},'runs':[],'messages':[],'report':None,'transcripts':[],'thread':None,'media_expected':True}
+        return {'id':sid,'title':('모의 코테' if len(problems)>1 else problems[0]['title']),'started':start,'ended':None,'status':'active',**settings,'deadline':start+settings['duration']*60000,'deadline_codes':None,'problems':copy.deepcopy(problems),'codes':{p['id']:p['starter'] for p in problems},'runs':[],'messages':[],'report':None,'transcripts':[],'thread':None,'media_expected':not settings.get('local_only')}
     def new_session(self,d):
         ids=d.get('problem_ids');problems={p['id']:p for p in self.all_problems()}
         if not isinstance(ids,list) or not 1<=len(ids)<=5 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids) or any(i not in problems for i in ids):raise ValueError('문제를 1~5개 선택하세요.')
@@ -241,6 +251,7 @@ class Lab:
         s=st.session(sid)
         if s['status']=='active' and st.now()>=s['deadline']:self.expire(sid);s=st.session(sid)
         s['code_versions']=self.code_versions(sid,s)
+        if self.local_only:s['local_only']=True
         s['metrics']=self.metrics(s);s['problems']=[public_problem(p) for p in s['problems']];s['events']=st.events(sid);s['media']=self.media_groups(sid,s);s['recording_gaps']=self.recording_timeline(sid,s,s['media']);s['now']=st.now()
         if s.get('retry') and s['status']=='active':
             for p in s['problems']:p.pop('tags',None)
@@ -254,6 +265,8 @@ class Lab:
         clock_session=st.session(sid);clock_now=st.now()
         for e in events:
             if not isinstance(e,dict) or not isinstance(e.get('id'),str) or len(e['id'])>100 or e.get('kind') not in {'code','focus','blur','switch','paste','cursor','scroll','recording_start','recording_stop','recording_gap','note','resource','reconnect'}:raise ValueError('이벤트 형식 오류')
+            if (self.local_only or clock_session.get('local_only')) and e.get('kind') in {'recording_start','recording_stop','recording_gap','reconnect'}:
+                raise ValueError('로컬 연습에는 녹화 이벤트를 등록할 수 없습니다.')
             if not valid_offset(clock_session,e.get('ms'),clock_now):raise ValueError('이벤트 시각 오류: 세션 경과 시간을 확인하세요.')
             seq=e.get('seq')
             if seq is not None and (type(seq) is not int or not 0<=seq<2**53):raise ValueError('이벤트 순서 오류')
@@ -346,9 +359,11 @@ class Lab:
         return recording_groups(rows,marks,s['status']=='active',sid)
     def recording_timeline(self,sid,s=None,groups=None):
         s=s or st.session(sid)
+        if s.get('local_only'):return []
         return recording_gaps(groups if groups is not None else self.media_groups(sid,s),max(0,(s['ended'] or st.now())-s['started']))
     def upload(self,sid,kind,segment,seq,start,mime,raw,end=None):
         s=st.session(sid)
+        if self.local_only or s.get('local_only'):raise ValueError('로컬 연습에는 녹화나 음성을 등록할 수 없습니다.')
         if kind not in {'screen','voice'} or not re.fullmatch('[a-f0-9]{32}',segment) or not 0<=seq<100000 or not valid_offset(s,start,st.now()) or len(raw)>8_000_000:raise ValueError('미디어 조각 형식 오류')
         if end is not None and (not valid_offset(s,end,st.now()) or end<start):raise ValueError('미디어 종료 시각 오류')
         if mime not in {'video/webm','audio/webm','audio/ogg','video/mp4','audio/mp4'}:raise ValueError('지원하지 않는 녹화 형식입니다.')
@@ -391,6 +406,7 @@ class Lab:
         return out,rows[0]['mime']
     def frame(self,sid,ms):
         s=st.session(sid)
+        if self.local_only or s.get('local_only'):raise ValueError('로컬 연습은 장면 첨부를 사용하지 않습니다.')
         if s['status']!='completed' or not valid_offset(s,ms,st.now()):raise ValueError('종료된 연습의 유효한 시각을 선택하세요.')
         groups=[g for g in self.media_groups(sid,s) if g['kind']=='screen' and g['playable'] and g['start_ms']<=ms and (g.get('end_ms') is None or ms<g['end_ms'])]
         if not groups:raise ValueError('이 시각에 녹화가 없습니다.')
@@ -457,11 +473,13 @@ class Lab:
             st.mutate(sid,save)
             return st.session(sid)['transcripts']
     def save_transcripts(self,sid,segments):
+        if self.local_only or st.session(sid).get('local_only'):raise ValueError('로컬 연습은 음성 전사를 사용하지 않습니다.')
         st.mutate(sid,lambda s:s.update(transcripts=segments,transcription_state={
             'status':'completed' if segments else 'no_speech','source':'user','updated':st.now(),
             'detail':'사용자가 확인·수정한 전사문을 사용합니다.'}))
     def transcribe(self,sid,kind='screen',segment=None):
         s=st.session(sid)
+        if self.local_only or s.get('local_only'):raise ValueError('로컬 연습은 음성 전사를 사용하지 않습니다.')
         if kind=='screen' and s['status']=='active':raise ValueError('연습 종료 후 전사할 수 있습니다.')
         groups=[g for g in self.media_groups(sid,s) if g['kind']==kind and (kind=='screen' or g['playable']) and (segment is None or g['segment']==segment)]
         if not groups:raise ValueError('녹음이 없습니다. 녹화 업로드가 완료됐는지 확인하세요.')
@@ -509,10 +527,12 @@ class Lab:
             else:inputs.append(meta|{'error':'분석 입력 원본 파일 없음'})
         return self.evidence(sid)|{'export_version':2,'session_id':sid,'exported_at':st.now(),
             'model':s['model'],'effort':s['effort'],'report':s.get('report'),
+            'local_only':s.get('local_only',False),'self_review':s.get('self_review'),
             'messages':s['messages'],'report_history':s.get('report_history',[]),
             'analysis_inputs':inputs,'events':st.events(sid)}
     def chat(self,sid,d):
         s=st.session(sid);kind=d.get('kind');message=d.get('message','')
+        if self.local_only or s.get('local_only'):raise ValueError('로컬 연습은 외부 코칭을 사용하지 않습니다.')
         if kind not in {'analyze','reply','report','hint'} or not isinstance(message,str) or len(message)>20000:raise ValueError('복기 요청 형식을 확인하세요.')
         if kind=='hint' and (s['mode']!='training' or s['status']!='active'):raise ValueError('힌트는 훈련 모드 풀이 중에만 요청할 수 있습니다.')
         if kind!='hint' and s['status']!='completed':raise ValueError('풀이를 종료한 뒤 복기하세요.')

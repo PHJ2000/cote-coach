@@ -43,7 +43,8 @@ def get(h,lab,path):
         elif re.fullmatch(r'/api/v2/retry-comparison/[^/]+',path):result=lab.retry_comparison(path.rsplit('/',1)[-1])
         elif path=='/api/v2/dashboard':result=lab.dashboard()
         elif path=='/api/v2/health':result=lab.health()
-        elif path=='/api/v2/models':result=lab.codex.info()
+        elif path=='/api/v2/models':
+            result={'models':[],'auth':'local','limits':None} if lab.local_only else lab.codex.info()
         elif path.startswith('/api/v2/session/'):result=lab.view(path.rsplit('/',1)[-1])
         elif path.startswith('/api/v2/job/'):result=lab.get_job(path.rsplit('/',1)[-1])
         elif path.startswith('/api/v2/media/'):
@@ -77,6 +78,7 @@ def post(h,lab,path):
         size=int(h.headers.get('Content-Length','0'))
         if not 0<size<=8_000_000:raise ValueError('요청 크기는 8MB 이하여야 합니다.')
         if path=='/api/v2/upload':
+            if lab.local_only:raise ValueError('로컬 전용 서버에서 녹화 업로드는 꺼져 있습니다.')
             q=parse_qs(urlsplit(h.path).query);one=lambda key:q[key][0]
             if h.headers.get('Content-Type')!='application/octet-stream':raise ValueError('미디어 전송 형식 오류')
             result=lab.upload(one('sid'),one('kind'),one('segment'),int(one('seq')),int(one('start')),one('mime'),h.rfile.read(size),int(one('end')) if 'end' in q else None)
@@ -100,6 +102,9 @@ def post(h,lab,path):
                 for segment in d['segments']:
                     if not valid_offset(clock_session,segment.get('start_ms'),clock_now) or not valid_offset(clock_session,segment.get('end_ms'),clock_now) or segment['start_ms']>segment['end_ms'] or not isinstance(segment.get('text'),str) or len(segment['text'])>5000:raise ValueError('전사문 시간·내용을 확인하세요.')
                 lab.save_transcripts(d['sid'],d['segments']);result={'saved':True}
+            elif path=='/api/v2/self-review':
+                from .self_review import save_review
+                result=save_review(d['sid'],d)
             elif path=='/api/v2/chat':result=lab.chat(d['sid'],d)
             elif path=='/api/v2/cancel':
                 job=lab.get_job(d['job_id']);cancel=lab.jobs.get(d['job_id'])
@@ -118,6 +123,7 @@ def post(h,lab,path):
                 result=lab.ide.request('s'+s['id']+'_'+pid,code,d['op'],max(0,int(d.get('line',0))),max(0,int(d.get('character',0))),context=context,resolve_id=d.get('resolve_id'))
             else:raise ValueError('경로 없음')
         h.send(200,result)
+    except (BrokenPipeError,ConnectionResetError):pass
     except RetryError as exc:h.send(400,exc.as_dict())
     except Exception as exc:h.send(400,{'error':str(exc)[:1200]})
     return True

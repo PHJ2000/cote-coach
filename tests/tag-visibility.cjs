@@ -11,7 +11,7 @@ const path=require('node:path');
  const problem=(id,title,tags)=>({id,title,tags,level:1,description:'두 입력의 결과를 구하세요.',source:'자체 문제',url:'',returns:'int',method:'solution',params:[{type:'int',name:'n'}],tests:[{args:[1],expected:2,public:true}],test_count:1});
  const problems=[problem('a','손님 명단',['해시','배열·문자열']),problem('b','교환권',['DP']),problem('c','다른 명단',['해시'])];
  const dashboard={problems,stats:{sessions:0,problems:0,independent:0,days:0},sessions:[],cohorts:[],weaknesses:{},recommendations:problems.map(problem=>({problem,reason:'복기에서 확인한 '+problem.tags.join(', ')+' 연습'}))};
- const context=vm.createContext({...ui,theme:()=>"light",$:node,$$:s=>s==='[data-lib-tag]'?buttons:[],console,
+ const context=vm.createContext({...ui,localChoice:() => "",bindLocalChoice:()=>{},theme:()=>"light",$:node,$$:s=>s==='[data-lib-tag]'?buttons:[],console,
   document:{addEventListener:(n,f)=>listeners[n]=f,body:{classList:{remove(){}}}},
   window:{addEventListener(){},scrollTo(){}},setTimeout,clearTimeout,setInterval,clearInterval,
   fetch:async()=>({ok:true,json:async()=>dashboard})});

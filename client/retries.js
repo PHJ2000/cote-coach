@@ -103,6 +103,7 @@ export function buildRetryStartPayload(input={}){
  const duration=typeof input.duration==='string'&&/^\d+$/.test(input.duration)?Number(input.duration):input.duration;
  if(!integer(duration)||duration<5||duration>300)fail('제한 시간은 5~300분으로 입력해 주세요.');
  const payload={item_id,mode:input.mode,kind:'single',duration,resources:input.resources};
+ if(input.local_only===true)payload.local_only=true;
  for(const [key,limit] of [['model',100],['effort',30]])if(input[key]!==undefined){
   if(!validText(input[key])||count(input[key])>limit)fail('모델과 추론 수준을 확인해 주세요.');
   payload[key]=input[key];

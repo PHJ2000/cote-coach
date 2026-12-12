@@ -19,7 +19,7 @@ class Recorder extends EventTarget{
 }
 global.MediaRecorder=Recorder;
 (async()=>{
- const {makeRecorder,stash,pending,drain,retryUnstored}=await import('../client/recording.js');
+ const {makeRecorder,stash,pending,drain,retryUnstored,allowRecordingUploads}=await import('../client/recording.js');
  const tracks=[new Track(),new Track()],events=[],ended=[];
  const r=makeRecorder({getTracks:()=>tracks},{sid:'test',start:144000000,event:(kind,payload)=>events.push({kind,payload}),onEnded:e=>ended.push(e)});
  await tick();rejectNext=true;r.recorder.data('first');r.recorder.data('second');r.recorder.data('third');await tick();await tick();
@@ -42,6 +42,16 @@ global.MediaRecorder=Recorder;
  global.fetch=async url=>url==='/bad'?{ok:false,status:400,text:async()=>JSON.stringify({error:'fixture rejected'})}:{ok:true};
  await assert.rejects(drain(),/미전송 기록 1개/);assert.equal(items.get('bad').body,'unchanged');assert(!items.has('good'));
  global.fetch=async()=>({ok:true});await drain();
+ // A local-only server must not receive queued media from an earlier run.
+ const sent=[];
+ global.fetch=async url=>{sent.push(url);return {ok:true};};
+ await stash({id:'clip',url:'/api/v2/upload?sid=video',body:new Blob(['recording'])});
+ await stash({id:'stop',url:'/api/v2/events',body:JSON.stringify({events:[{kind:'recording_stop'}]})});
+ await stash({id:'edit',url:'/api/v2/events',body:JSON.stringify({events:[{kind:'code'}]})});
+ allowRecordingUploads(false);await drain();
+ assert.deepEqual(sent,['/api/v2/events']);
+ assert(items.has('clip')&&items.has('stop')&&!items.has('edit'));
+ allowRecordingUploads(true);await drain();assert.equal(items.size,0);
  // Re-open the database after a transient initial failure without reloading.
  database.onclose();rejectOpen=true;await assert.rejects(stash({id:'reopen',url:'/good',body:'retained'}),/open failure/);
  await retryUnstored();assert.equal(items.get('reopen').body,'retained');await drain();
