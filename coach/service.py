@@ -253,7 +253,7 @@ class Lab:
         s['code_versions']=self.code_versions(sid,s)
         if self.local_only:s['local_only']=True
         s['metrics']=self.metrics(s);s['problems']=[public_problem(p) for p in s['problems']];s['events']=st.events(sid);s['media']=self.media_groups(sid,s);s['recording_gaps']=self.recording_timeline(sid,s,s['media']);s['now']=st.now()
-        if s.get('retry') and s['status']=='active':
+        if (s.get('retry') or s['mode']=='exam') and s['status']=='active':
             for p in s['problems']:p.pop('tags',None)
         with st.db() as con:
             s['jobs']=[json.loads(r['state']) for r in con.execute('SELECT state FROM jobs WHERE sid=?',(sid,))]
@@ -498,8 +498,8 @@ class Lab:
             if kind=='screen':st.mutate(sid,lambda s:s.update(transcripts=output))
             return {'segments':output,'text':' '.join(x['text'] for x in output)}
         return self.job(sid,'transcription',work)
-    def evidence(self,sid,hint=False):
-        s=st.session(sid);events=st.events(sid)
+    def evidence(self,sid,hint=False,*,snapshot=None):
+        s,events=(st.session(sid),st.events(sid)) if snapshot is None else snapshot
         timeline=[];edit_bins={}
         for e in events:
             if e['kind'] in {'cursor','scroll','recording_chunk'}:continue
@@ -511,7 +511,7 @@ class Lab:
             if e['kind'] in {'run','submit'}:payload.pop('code',None)
             timeline.append({'id':e['id'],'ms':e['ms'],'kind':e['kind'],'pid':e['pid'],'payload':payload})
         timeline.extend(edit_bins.values());timeline.sort(key=lambda e:e['ms'])
-        blind=bool(s.get('retry') and (hint or s['status']=='active'))
+        blind=bool((s.get('retry') and (hint or s['status']=='active')) or (s['mode']=='exam' and s['status']=='active'))
         past=[] if blind else [{'title':x['title'],'report':x['report']} for x in st.sessions() if x['id']!=sid and x.get('report')][:5]
         problems=[public_problem(p) for p in s['problems']]
         if blind:
@@ -538,12 +538,30 @@ class Lab:
         if kind!='hint' and s['status']!='completed':raise ValueError('풀이를 종료한 뒤 복기하세요.')
         model=d.get('model');effort=d.get('effort')
         if not isinstance(model,str) or not isinstance(effort,str) or not model or not effort:raise ValueError('모델과 추론 수준을 선택하세요.')
+        def check_hint(state):
+            if kind!='hint':return
+            if self.local_only or state.get('local_only') or state['mode']!='training' or state['status']!='active':
+                raise ValueError('훈련이 종료되어 힌트 요청을 중단했습니다.')
+            if not isinstance(d.get('pid'),str) or d['pid'] not in state['codes']:
+                raise ValueError('현재 훈련의 문제를 선택하세요.')
+        check_hint(s)
+        if kind=='hint':
+            s,history,requested_at=st.session_history(sid)
+            check_hint(s)
+            hint_input=self.evidence(sid,True,snapshot=(s,history))
+            versions={}
+            for event in history:
+                if event['kind']=='code':
+                    versions[event['pid']]=[event['ms'],st.code_order(event)]
+            versions.update(s.get('code_versions',{}))
+            hint_input.update(requested_at=requested_at,code_versions=versions)
         def work(progress,cancel):
             if kind!='hint':self.prepare_transcripts(sid,progress,cancel)
             if cancel.is_set():raise InterruptedError('분석이 취소되었습니다.')
             current=st.session(sid)
+            check_hint(current)
             prompt={'task':{'analyze':'근거를 확인하고 첫 복기 질문을 해줘. 아직 최종 보고서는 만들지 마.','reply':'학습자의 복기 답변을 반영해서 필요하면 추가 확인 질문을 해줘.','report':'복기 답변을 반영하여 최종 보고서를 작성해줘. report 필드를 채워줘. 풀이 과정과 교정 우선순위, 성공 기준이 있는 훈련 계획을 작성해줘.','hint':'현재 문제에 대해 정답 코드 없이 작은 힌트 하나만 줘.'}[kind],
-                    'user_answer':message,'current_problem':d.get('pid'),'evidence':self.evidence(sid,kind=='hint')}
+                    'user_answer':message,'current_problem':d.get('pid'),'evidence':hint_input if kind=='hint' else self.evidence(sid)}
             if kind=='reply' and current.get('report'):prompt['current_report']=current['report']
             raw=st.dump(prompt)
             if len(raw)>750000:raise ValueError('분석 자료가 너무 큽니다. 원본은 보존되며, 이 요청에서는 일부 기록만 몰래 잘라 분석하지 않았습니다.')
@@ -559,14 +577,19 @@ class Lab:
             st.mutate(sid,lambda s:s.setdefault('analysis_inputs',[]).append(metadata))
             progress('코드 변화·실행 결과·힌트와 음성 기록을 함께 분석하고 있어요…')
             thread_key='thread' if kind=='hint' else 'review_thread'
+            if cancel.is_set():raise InterruptedError('분석이 취소되었습니다.')
+            if kind=='hint':check_hint(st.session(sid))
             answer,usage,thread=self.codex.chat(current.get(thread_key),model,effort,raw,progress,cancel,
                 lambda thread:st.mutate(sid,lambda s:s.update({thread_key:thread})),
-                images=[str(st.DATA/x['path']) for x in current.get('frames',[])])
+                images=[str(st.DATA/x['path']) for x in (s if kind=='hint' else current).get('frames',[])])
             (folder/(request_id+'-response.json')).write_text(st.dump({'answer':answer,'usage':usage}),encoding='utf-8')
             if kind=='report':validate_report(answer.get('report'),prompt['evidence'])
             entry={'id':uuid.uuid4().hex,'kind':kind,'pid':d.get('pid'),'question':message,'answer':answer,
                    'at':st.now(),'model':model,'effort':effort,'usage':usage,'analysis_input_id':request_id}
+            if kind=='hint':
+                entry.update(requested_at=requested_at,code_version=hint_input['code_versions'].get(d['pid']))
             def save(s):
+                check_hint(s)
                 if kind=='report' and answer.get('report'):
                     if s.get('report'):s.setdefault('report_history',[]).append({'replaced_at':entry['at'],'report':s['report']})
                     s['report']=answer['report']

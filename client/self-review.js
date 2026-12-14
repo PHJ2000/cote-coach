@@ -1,4 +1,4 @@
-import { $, esc, getSaved, save } from './ui.js';
+import { $, esc, fmt, getSaved, save } from './ui.js';
 
 export function localChoice(forced) {
   const checked = forced || getSaved('practice-local-only', false) === true;
@@ -42,17 +42,68 @@ export function selfReviewPanel(session) {
    <form id="self-review-form">
     ${prompts.map(([key,title,hint])=>`<label class="field"><span>${title}</span>
       <textarea rows="3" maxlength="2000" name="${key}" placeholder="${hint}" ${key==='next_action'?'required':''}>${esc(current[key])}</textarea></label>`).join('')}
+    <div class="review-marks">
+     <b>다시 볼 순간</b>
+     <p class="fine">시간축에서 문제와 시간을 고른 뒤 표시하세요. 복기를 저장하면 함께 남습니다.</p>
+     <button type="button" class="btn sm" id="mark-time">현재 위치 표시</button>
+     <div id="mark-list"></div>
+    </div>
     <button type="submit" class="btn primary">복기 저장</button>
     <span class="fine" role="status" id="self-review-status">${current.updated?'저장된 복기 · '+esc(new Date(current.updated).toLocaleString('ko-KR')):''}</span>
    </form>
   </section>`;
 }
 
-export function bindSelfReview(session,api) {
+function bindMarks(session, form, position, status) {
+  const marks = (session.self_review?.bookmarks || []).map(m=>({...m}));
+  const add = $('#mark-time');
+  const list = $('#mark-list');
+  const changed = ()=>form.dispatchEvent(new Event('input'));
+  const draw = ()=>{
+    add.disabled = marks.length>=10;
+    add.textContent = `현재 위치 표시 · ${marks.length}/10`;
+    list.replaceChildren();
+    for(const mark of marks) {
+      const title=session.problems.find(p=>p.id===mark.pid)?.title || mark.pid;
+      const time=fmt(mark.ms);
+      const row=document.createElement('div');
+      row.className='review-mark';
+      row.innerHTML=`<button type="button" class="time-link" data-event-pid="${esc(mark.pid)}" data-seek="${mark.ms}">${time}</button>
+        <span>${esc(title)}</span>
+        <button type="button" class="btn sm" aria-label="${esc(title)} ${time} 표시 삭제">삭제</button>
+        <input type="text" maxlength="80" required placeholder="다시 볼 이유" aria-label="${esc(title)} ${time} 표시 이름">`;
+      const input=row.querySelector('input');
+      input.value=mark.label;
+      input.oninput=()=>{mark.label=input.value;};
+      row.querySelector('button:last-of-type').onclick=()=>{
+        marks.splice(marks.indexOf(mark),1);
+        draw();changed();add.focus();
+      };
+      list.append(row);
+    }
+  };
+  add.onclick=()=>{
+    const {pid,ms}=position();
+    const found=marks.findIndex(m=>m.pid===pid && m.ms===ms);
+    if(found>=0){
+      list.children[found].querySelector('input').focus();
+      status.textContent='이미 표시한 위치입니다. 이름을 수정할 수 있어요.';
+      return;
+    }
+    if(marks.length>=10)return;
+    marks.push({pid,ms,label:''});
+    draw();changed();list.lastElementChild.querySelector('input').focus();
+  };
+  draw();
+  return marks;
+}
+
+export function bindSelfReview(session,api,position) {
   const form = $('#self-review-form');
   if(!form)return;
   const status = $('#self-review-status');
-  const button = form.querySelector('button');
+  const button = form.querySelector('[type=submit]');
+  const bookmarks=bindMarks(session,form,position,status);
   let revision = session.self_review?.revision || 0;
   let edit=0;
   form.oninput=()=>{edit++;form.dataset.dirty='true';status.textContent='저장 전';};
@@ -64,7 +115,7 @@ export function bindSelfReview(session,api) {
     button.disabled=true;
     status.textContent='저장 중…';
     try {
-      const value=await api('/api/v2/self-review',{sid:session.id,...fields,revision});
+      const value=await api('/api/v2/self-review',{sid:session.id,...fields,revision,bookmarks});
       revision=value.revision;
       session.self_review=value;
       if(edit===before)delete form.dataset.dirty;

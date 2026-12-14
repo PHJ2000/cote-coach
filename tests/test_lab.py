@@ -60,6 +60,38 @@ class LabTest(unittest.TestCase):
   s=self.start('exam')
   for kind in ['hint','analyze','reply','report']:
    with self.subTest(kind=kind),self.assertRaises(ValueError):self.lab.chat(s['id'],{'kind':kind,'model':'test','effort':'low'})
+ def test_active_exam_conceals_techniques_in_session_and_export(self):
+  s=self.start('exam')
+  for item in [s,self.lab.view(s['id']),self.lab.export_evidence(s['id'])]:
+   self.assertNotIn('tags',item['problems'][0])
+  self.lab.finish(s['id'])
+  self.assertIn('tags',self.lab.view(s['id'])['problems'][0])
+ def test_queued_hint_keeps_requested_code_and_version(self):
+  s=self.start();self.event(s,'first')
+  self.lab.job=lambda sid,kind,fn:fn
+  args=dict(model='test',effort='low',kind='hint',pid='pair')
+  with self.assertRaises(ValueError):self.lab.chat(s['id'],args|{'pid':'absent'})
+  work=self.lab.chat(s['id'],args)
+  self.lab.record(s['id'],[dict(kind='code',id='next',ms=1100,pid='pair',payload=dict(code='second'))])
+  with patch.object(self.lab.codex,'chat',return_value=({'message':'ok'}, {}, 'id')) as mock:
+   entry=work(lambda _:None,threading.Event())
+  prompt=json.loads(mock.call_args.args[3])['evidence']
+  self.assertEqual(prompt['current_code']['pair'],'first')
+  self.assertEqual(entry['code_version'],[1000,-1])
+  self.assertEqual(entry['requested_at'],prompt['requested_at'])
+  self.assertEqual(st.session(s['id'])['codes']['pair'],'second')
+ def test_hint_cannot_start_after_finish_or_land_after_finish(self):
+  self.lab.job=lambda sid,kind,fn:fn
+  for stage in ['queued','responding']:
+   s=self.start()
+   task=self.lab.chat(s['id'],dict(kind='hint',pid='pair',model='test',effort='low'))
+   if stage=='queued':self.lab.finish(s['id'])
+   def chat(*args,**kwargs):
+    self.lab.finish(s['id']);return {'message':'too late'}, {}, 'id'
+   with patch.object(self.lab.codex,'chat',side_effect=chat) as mock,self.assertRaisesRegex(ValueError,'종료'):
+    task(lambda _:None,threading.Event())
+   self.assertEqual(mock.call_count,int(stage=='responding'))
+   self.assertEqual(st.session(s['id'])['messages'],[])
  def test_mock_preserves_problem_states(self):
   s=self.start(ids=['pair','brackets'],kind='mock');self.event(s,'changed');self.assertEqual(st.session(s['id'])['codes']['brackets'],BUILTINS[2]['starter'])
  def test_import_validation(self):

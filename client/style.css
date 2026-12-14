@@ -741,3 +741,7 @@ strong.pass{color:var(--pass)}strong.fail{color:var(--fail)}
 .review.local-review [data-tab=speech],.review.local-review .speech-lane,.review.local-review .tl-legend span:last-child,
 .review.local-review #recording-segments,.review.local-review #replay-caption,.review.local-review #recording-notice{display:none}
 #workspace-coach [hidden],.sheet [hidden],.review [hidden]{display:none!important}
+.self-review form{grid-template-columns:minmax(0,1fr)}
+.review-mark{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-top:12px}
+.review-mark span{font-size:13px;overflow-wrap:anywhere}
+.review-mark input{grid-column:1/-1;min-width:0;width:100%}

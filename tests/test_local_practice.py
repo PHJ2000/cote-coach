@@ -111,3 +111,21 @@ class LocalPracticeTest(unittest.TestCase):
             with self.subTest(field=next(iter(changes))), self.assertRaises(ValueError):
                 save_review(sid, self.form | changes)
         self.assertNotIn("self_review", store.session(sid))
+
+    def test_bookmarks_are_private_versioned_and_bounded(self):
+        sid = self.start(False)
+        self.lab.finish(sid)
+        mark = dict(pid="pair", ms=0, label="표시 <검증> & 순서")
+        form = self.form | dict(bookmarks=[mark])
+        self.assertEqual(save_review(sid, form)["bookmarks"], [mark])
+        kept = save_review(sid, self.form | dict(revision=1))
+        self.assertEqual(kept["bookmarks"], [mark])
+        self.assertNotIn(mark["label"], json.dumps(self.lab.evidence(sid), ensure_ascii=False))
+        self.assertEqual(self.lab.export_evidence(sid)["self_review"], kept)
+        for changes in (None, [None], [mark, mark], [mark]*11, [mark | dict(pid="unknown")],
+                        [mark | dict(ms=True)], [mark | dict(ms=-1)], [mark | dict(ms=10**10)],
+                        [mark | dict(label="  ")], [mark | dict(label="가"*81)]):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                save_review(sid, form | dict(revision=2, bookmarks=changes))
+            self.assertEqual(self.lab.view(sid)["self_review"], kept)
+        self.assertEqual(save_review(sid, form | dict(revision=2, bookmarks=[]))["bookmarks"], [])

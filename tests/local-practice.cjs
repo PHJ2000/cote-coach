@@ -85,23 +85,56 @@ async function main(){
     await page.locator('[name="approach"]').fill('기존 값을 Set에 모아 한 번만 순회한다.');
     await page.locator('[name="blocker"]').fill('현재 값을 더할 순서가 헷갈렸다.');
     await next.fill(marker);
+    await page.locator('#timeline').evaluate(el=>{
+      el.value=el.max;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    const marks=page.locator('#mark-list input');
+    await page.locator('#mark-time').click();
+    await marks.fill(marker);
+    await page.locator('#mark-time').click();
+    assert.equal(await marks.count(),1);
+    assert.match(await page.locator('#replay-code').textContent(),/seen.add/);
     await page.locator('[data-action="review-home"]').click();
     await page.locator('[data-confirm="cancel"]').click();
     assert.equal(await next.inputValue(),marker);
-    await page.locator('#self-review-form button').click();
+    await page.locator('#self-review-form button[type=submit]').click();
     await page.getByText('복기를 저장했어요.',{exact:true}).waitFor();
     await snapshot('cote-review-1376');
     await page.reload();
     const row=page.locator('[data-session]').first();
     await row.waitFor();
     assert.match(await row.textContent(),/복기 완료/);
+    const sid=await row.getAttribute('data-session');
+    const replay=await (await page.request.get(base+'/api/v2/session/'+sid)).json();
+    const late=await page.request.post(base+'/api/v2/events',{
+      headers:{Origin:base},data:{sid,events:[{
+        id:'late-upload',kind:'code',pid:'pair',ms:replay.ended-replay.started,
+        payload:{code:'// late code'}
+      }]}
+    });
+    assert.equal(late.status(),200);
     await page.setViewportSize({width:390,height:844});
     await row.click();
     assert.equal(await next.inputValue(),marker);
     assert.equal(await page.evaluate(()=>sessionStorage.unexpectedCapture),undefined);
+    assert.equal(await marks.inputValue(),marker);
+    await page.locator('#mark-list [data-seek]').click();
+    assert.match(await page.locator('#replay-code').textContent(),/seen.add/);
+    await page.locator('#timeline').press('End');
+    assert.match(await page.locator('#replay-code').textContent(),/seen.add/);
     await next.scrollIntoViewIfNeeded();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await snapshot('cote-review-390');
+    await page.locator('#mark-list button[aria-label]').click();
+    assert.equal(await marks.count(),0);
+    await page.locator('#self-review-form button[type=submit]').click();
+    await page.getByText('복기를 저장했어요.',{exact:true}).waitFor();
+    await page.reload();
+    await row.click();
+    await next.waitFor();
+    assert.equal(await marks.count(),0);
+    assert.equal(await next.inputValue(),marker);
     assert.deepEqual(errors,[]);
     console.log('Local practice, Java run, review, mobile reload, recording and network isolation OK');
   } finally {await browser.close();}

@@ -473,7 +473,7 @@ function reviewEnd(){return Math.max(1000,(session.ended||session.started)-sessi
 function timelineMarkers(end){
  const pct=ms=>Math.min(100,Math.max(0,ms/end*100));
  const events=session.events.filter(e=>markerKinds[e.kind]).map(e=>{let tone=markerKinds[e.kind];if(e.kind==='result')tone=e.payload.passed===e.payload.total?'pass':'fail';const title=`${fmt(e.ms)} ${eventLabels[e.kind]||e.kind}${e.kind==='result'?` ${e.payload.passed}/${e.payload.total}`:''}${e.kind==='note'?' · '+(e.payload.text||''):''}`;return `<button type="button" class="mk ${tone}" style="left:${pct(e.ms)}%" data-seek="${e.ms}" data-event-pid="${esc(e.pid)}" title="${esc(title)}" aria-label="${esc(title)}"></button>`;});
- const hints=session.messages.filter(m=>m.kind==='hint').map(m=>{const ms=m.at-session.started;return `<button type="button" class="mk hint" style="left:${pct(ms)}%" data-seek="${ms}" title="${fmt(ms)} 힌트" aria-label="${fmt(ms)} 힌트"></button>`;});
+ const hints=session.messages.filter(m=>m.kind==='hint').map(m=>{const ms=(m.requested_at??m.at)-session.started;return `<button type="button" data-event-pid="${esc(m.pid)}" class="mk hint" style="left:${pct(ms)}%" data-seek="${ms}" title="${fmt(ms)} 힌트" aria-label="${fmt(ms)} 힌트"></button>`;});
  const speech=session.transcripts.map(t=>`<i class="speech" style="left:${pct(t.start_ms)}%;width:${Math.max(.4,pct(t.end_ms)-pct(t.start_ms))}%" title="${esc(t.text)}"></i>`);
  const gaps=recordingGaps().map(g=>`<button type="button" class="recording-gap-bar" style="left:${pct(g.start_ms)}%;width:${Math.max(.4,pct(g.end_ms)-pct(g.start_ms))}%" data-seek="${g.start_ms}" title="${gapTime(g.start_ms)}–${gapTime(g.end_ms)} ${gapLabels[g.kind]||'녹화 범위 확인 필요'}" aria-label="${gapTime(g.start_ms)}–${gapTime(g.end_ms)} ${gapLabels[g.kind]||'녹화 범위 확인 필요'}"></button>`);
  return `<div class="tl-lane events">${events.join('')}${hints.join('')}</div><div class="tl-lane speech-lane">${speech.join('')}</div><div class="tl-lane gap-lane">${gaps.join('')}</div>`;
@@ -533,7 +533,7 @@ async function openReview(id,intent=navigationGeneration){
     <div data-panel="code"><pre id="replay-code" class="replay-code"></pre><div id="replay-result"></div></div>
     <div data-panel="events" hidden><div class="panel-tools"><label class="inline-check"><input type="checkbox" id="show-edits"> 코드 수정 포함</label></div><div id="event-list" class="event-list"></div></div>
     <div data-panel="speech" hidden><div class="panel-tools"><p class="muted">로컬 전사 결과예요. 틀린 인식은 직접 고칠 수 있어요.</p>${btn('전사문 저장','save-transcript','sm')}</div><div id="transcript-list"></div></div>
-    ${hints.length?`<div data-panel="hints" hidden>${hints.map(m=>`<div class="hint-row"><button type="button" class="time-link" data-seek="${m.at-session.started}">${icon('play',11)} ${fmt(m.at-session.started)}</button><div>${m.question?`<p class="muted">${esc(m.question)}</p>`:''}<p>${esc(m.answer.message)}</p></div></div>`).join('')}</div>`:''}
+    ${hints.length?`<div data-panel="hints" hidden>${hints.map(m=>`<div class="hint-row"><button type="button" class="time-link" data-event-pid="${esc(m.pid)}" data-seek="${(m.requested_at??m.at)-session.started}">${icon('play',11)} ${fmt((m.requested_at??m.at)-session.started)}</button><div>${m.question?`<p class="muted">${esc(m.question)}</p>`:''}<p>${esc(m.answer.message)}</p></div></div>`).join('')}</div>`:''}
    </section>
   </div>
   <aside class="rv-side">
@@ -548,7 +548,10 @@ async function openReview(id,intent=navigationGeneration){
     <p class="fine">분석할 때 코드·로그·전사문·첨부 장면이 Codex에 전달돼요. 영상 전체를 자동으로 해석하지는 않아요.</p></section>
   </aside>
  </div></div>`;
- bindSelfReview(s,api);
+ bindSelfReview(s,api,()=>({
+   pid:$('#replay-problem').value,
+   ms:Math.min(reviewEnd(),Math.max(0,Math.round(reviewTime)))
+ }));
  if(s.local_only){
   $('.coach-card').hidden=true;
   if(!s.report)$('#report-area').hidden=true;
@@ -577,7 +580,7 @@ function renderTranscripts(){const t=session.transcripts;$('#transcript-list').i
 function showTab(name){$$('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));$$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==name);}
 function seek(ms,fromVideo=false){
  reviewTime=Number(ms);$('#timeline').value=String(ms);$('#replay-clock').textContent=fmt(ms);$('#tl-fill').style.width=(reviewTime/Number($('#timeline').max)*100)+'%';
- const problem=$('#replay-problem').value;let code=session.problems.find(p=>p.id===problem).starter;for(const e of session.events){if(e.ms>ms)break;if(e.pid===problem&&['code','run','submit'].includes(e.kind)&&e.payload.code!==undefined)code=e.payload.code;}$('#replay-code').textContent=code;
+ const problem=$('#replay-problem').value;let code=session.problems.find(p=>p.id===problem).starter;for(const e of session.events){if(e.ms>ms)break;if(e.pid===problem&&!e.payload.recovered_after_finish&&['code','run','submit'].includes(e.kind)&&e.payload.code!==undefined)code=e.payload.code;}$('#replay-code').textContent=code;
  const transcript=session.transcripts.filter(t=>t.start_ms<=ms&&t.end_ms>=ms);const caption=$('#replay-caption');caption.textContent=transcript.map(t=>t.text).join(' ')||'이 구간에 연결된 발언이 없어요.';caption.classList.toggle('has-speech',!!transcript.length);
  const runs=session.runs.filter(r=>r.pid===problem&&r.ms<=ms);$('#replay-result').innerHTML=runs.length?`<details class="plain"><summary>이 시각 이전의 최근 실행 결과</summary><div class="run-output inline">${renderRun(runs.at(-1).result)}</div></details>`:'';
  if(!fromVideo)playback?.seek(Number(ms));

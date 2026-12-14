@@ -61,11 +61,22 @@ def code_order(e):
     without one (legacy) first, then arrival (rowid, via stable sort)."""
     return e['payload'].get('client_seq',-1)
 
+def session_history(sid):
+    """Read the code and its timeline from one SQLite snapshot."""
+    with db() as con:
+        con.execute("BEGIN")
+        row=con.execute("SELECT state FROM sessions WHERE id=?",(sid,)).fetchone()
+        if not row:raise ValueError("연습 세션을 찾지 못했습니다.")
+        return json.loads(row["state"]), _events(con,sid), now()
+
 def events(sid):
+    with db() as con:return _events(con,sid)
+
+def _events(con,sid):
     """Events by (ms, arrival). Code events sharing an ms are reordered among their
     own slots by client sequence, so replay/evidence agree with the current-code rule
     in service.Lab.record; other events keep their positions."""
-    with db() as con:rows=[dict(r)|{'payload':json.loads(r['payload'])} for r in con.execute('SELECT * FROM events WHERE sid=? ORDER BY ms,rowid',(sid,))]
+    rows=[dict(r)|{'payload':json.loads(r['payload'])} for r in con.execute('SELECT * FROM events WHERE sid=? ORDER BY ms,rowid',(sid,))]
     i=0
     while i<len(rows):
         j=i
