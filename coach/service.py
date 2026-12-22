@@ -1,6 +1,5 @@
 import copy
 import contextlib
-import statistics
 import hashlib
 import importlib.util
 import json
@@ -14,6 +13,8 @@ from functools import wraps
 from pathlib import Path
 from . import store as st
 from . import retries
+from .events import code_version, save_batch
+from .metrics import dashboard as build_dashboard, session_metrics
 from .timing import valid_offset
 from .recordings import groups as recording_groups, gaps as recording_gaps
 from .problems import BUILTINS, public_problem, validate_problem
@@ -46,52 +47,12 @@ class Lab:
             if s['status']=='active':self.schedule(s)
     def all_problems(self):
         with st.db() as con:return copy.deepcopy(BUILTINS)+[json.loads(r['payload']) for r in con.execute('SELECT payload FROM problems')]
-    def metrics(self,s):
-        with st.db() as con:events=[dict(r)|{'payload':json.loads(r['payload'])} for r in con.execute("SELECT ms,kind,pid,CASE WHEN kind='switch' THEN payload ELSE '{}' END AS payload FROM events WHERE sid=? AND kind IN ('switch','code') ORDER BY ms,rowid",(s['id'],))]
-        end=max(0,(s['ended'] or st.now())-s['started']);spent={p['id']:0 for p in s['problems']};current=s['problems'][0]['id'];last=0
-        for e in events:
-            if e['kind']=='switch' and e['payload'].get('to') in spent:
-                at=min(end,e['ms']);spent[current]+=max(0,at-last);last=at;current=e['payload']['to']
-        spent[current]+=max(0,end-last)
-        result=[]
-        for p in s['problems']:
-            runs=[r for r in s['runs'] if r['pid']==p['id']];submits=[r for r in runs if r['submit'] and not r['overtime']];submits.sort(key=lambda r:r['ms']);hints=sum(m['kind']=='hint' and m.get('pid')==p['id'] for m in s['messages'])
-            edits=[e for e in events if e['kind']=='code' and e['pid']==p['id']]
-            result.append({'pid':p['id'],'title':p['title'],'level':p['level'],'minutes':round(spent[p['id']]/60000,1),'first_edit_ms':edits[0]['ms'] if edits else None,'first_run_ms':runs[0]['ms'] if runs else None,'runs':len(runs),'hints':hints,'passed_in_time':bool(submits and submits[-1]['result']['status']=='passed'),'independent':bool(submits and submits[-1]['result']['status']=='passed' and not hints)})
-        return result
+    def metrics(self, s):
+        return session_metrics(s)
+
     def dashboard(self):
-        sessions=st.sessions();tags={};reports=[];completed=[]
-        for s in sessions:
-            if s.get('report'):
-                reports.append({'id':s['id'],'title':s['title'],'report':s['report']})
-                for w in s['report'].get('weaknesses',[]):tags[w['tag']]=tags.get(w['tag'],0)+1
-            if s['status']=='completed':completed.append(s)
-        problems=self.all_problems()
-        seen={}
-        for s in reversed(completed):
-            metrics={x['pid']:x for x in self.metrics(s)}
-            for p in s['problems']:
-                metric=metrics[p['id']]
-                seen.setdefault(p['id'],metric|{'session':s['id'],'date':s['started'],'passed':metric['passed_in_time']})
-        recommendations=[]
-        latest={}
-        for s in reversed(completed):
-            for p in s['problems']:latest[p['id']]=(s,p)
-        for p in problems:
-            weak=sum(tags.get(t,0) for t in p['tags']);reason='Lv.1 기본기 확인' if p['level']==1 else 'Lv.2 접근법 연습';score=weak*5+(2 if p['level']==2 else 1)
-            if weak:reason='복기에서 확인한 '+', '.join(t for t in p['tags'] if tags.get(t))+' 연습'
-            if p['id'] in latest:
-                s,_=latest[p['id']];passed=any(r['pid']==p['id'] and r['submit'] and r['result']['status']=='passed' for r in s['runs']);days=(st.now()-s['ended'])/86400000
-                if days>=(3 if passed else 1):score+=4;reason='간격을 두고 다시 풀 문제 · '+('3일' if passed else '1일')+' 이상 경과'
-                else:score-=8;reason='최근에 푼 문제 · 새 문제와 함께 비교하세요'
-            recommendations.append({'problem':public_problem(p),'score':score,'reason':reason})
-        recommendations.sort(key=lambda x:-x['score'])
-        cohorts=[]
-        for level in range(6):
-            g=[v for v in seen.values() if v['level']==level]
-            if g:cohorts.append({'level':level,'count':len(g),'independent_rate':round(100*sum(v['independent'] for v in g)/len(g)),'median_minutes':round(statistics.median(v['minutes'] for v in g),1),'average_hints':round(statistics.mean(v['hints'] for v in g),1)})
-        history=[{k:s.get(k) for k in ['id','title','started','ended','status','mode','kind','duration','resources','report','model','effort']}|{'problem_count':len(s['problems']),'runs':len(s['runs']),'local_only':s.get('local_only',False),'self_reviewed':bool(s.get('self_review'))} for s in sessions]
-        return {'cohorts':cohorts,'sessions':history,'problems':[public_problem(p) for p in problems],'recommendations':recommendations,'weaknesses':tags,'reports':reports[:5],'stats':{'sessions':len(completed),'problems':len(seen),'independent':sum(v['passed'] and not v['hints'] for v in seen.values()),'days':len({s['started']//86400000 for s in completed})}}
+        return build_dashboard(st.sessions(), self.all_problems(), self.metrics)
+
     def health(self):
         try:docker=subprocess.run(['docker','image','inspect',run_java.__globals__['IMAGE']],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4).returncode==0
         except Exception:docker=False
@@ -262,46 +223,10 @@ class Lab:
     def record(self,sid,events):
         if not isinstance(events,list) or len(events)>200:raise ValueError('이벤트 묶음은 최대 200개입니다.')
         self.expire(sid)
-        clock_session=st.session(sid);clock_now=st.now()
-        for e in events:
-            if not isinstance(e,dict) or not isinstance(e.get('id'),str) or len(e['id'])>100 or e.get('kind') not in {'code','focus','blur','switch','paste','cursor','scroll','recording_start','recording_stop','recording_gap','note','resource','reconnect'}:raise ValueError('이벤트 형식 오류')
-            if (self.local_only or clock_session.get('local_only')) and e.get('kind') in {'recording_start','recording_stop','recording_gap','reconnect'}:
-                raise ValueError('로컬 연습에는 녹화 이벤트를 등록할 수 없습니다.')
-            if not valid_offset(clock_session,e.get('ms'),clock_now):raise ValueError('이벤트 시각 오류: 세션 경과 시간을 확인하세요.')
-            seq=e.get('seq')
-            if seq is not None and (type(seq) is not int or not 0<=seq<2**53):raise ValueError('이벤트 순서 오류')
-            payload=e.get('payload',{});pid=e.get('pid','')
-            if not isinstance(payload,dict) or len(st.dump(payload))>200000:raise ValueError('이벤트 크기 오류')
-            with st.db(True) as con:
-                if con.execute('SELECT 1 FROM events WHERE sid=? AND id=?',(sid,e['id'])).fetchone():continue
-                row=con.execute('SELECT state FROM sessions WHERE id=?',(sid,)).fetchone()
-                if not row:raise ValueError('세션 없음')
-                s=json.loads(row['state'])
-                if e['kind']=='code':
-                    if pid not in s['codes'] or not isinstance(payload.get('code'),str) or len(payload['code'])>60000:raise ValueError('코드 기록 오류')
-                    if seq is not None:payload['client_seq']=seq
-                    if s['status']=='active':
-                        # Events can arrive out of order (outbox retries, several tabs). Only
-                        # the newest (ms, client sequence) becomes the current code; older
-                        # events are still stored as history.
-                        version=[e['ms'],-1 if seq is None else seq];current=self.code_version(con,sid,s,pid)
-                        if current is None or version>=current:
-                            s['codes'][pid]=payload['code'];s.setdefault('code_versions',{})[pid]=version
-                            con.execute('UPDATE sessions SET state=? WHERE id=?',(st.dump(s),sid))
-                        else:payload['superseded_on_arrival']=True
-                    else:
-                        payload['recovered_after_finish']=True
-                con.execute('INSERT INTO events VALUES (?,?,?,?,?,?)',(sid,e['id'],e['ms'],e['kind'],pid,st.dump(payload)))
-        return {'saved':len(events),'now':st.now()}
-    @staticmethod
-    def code_version(con,sid,s,pid):
-        if pid in s.get('code_versions',{}):return s['code_versions'][pid]
-        # Sessions saved before versioning (or a pid never versioned): infer the version from
-        # stored events with the same ordering as st.events: max ms, then client_seq (-1 when
-        # absent), then the later arrival.
-        rows=con.execute("SELECT ms,payload FROM events WHERE sid=? AND kind='code' AND pid=? AND ms=(SELECT MAX(ms) FROM events WHERE sid=? AND kind='code' AND pid=?) ORDER BY rowid",(sid,pid,sid,pid)).fetchall()
-        if not rows:return None
-        return [rows[0]['ms'],max(st.code_order({'payload':json.loads(r['payload'])}) for r in rows)]
+        return save_batch(sid, events, local_only=self.local_only)
+
+    code_version = staticmethod(code_version)
+
     def code_versions(self,sid,s):
         """Current version per problem without writing anything (legacy sessions included)."""
         with st.db() as con:

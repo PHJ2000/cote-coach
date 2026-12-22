@@ -184,6 +184,7 @@ runtime/                   JDK, Java 언어 서버, 로컬 음성 모델
 
 ```bash
 npm run build
+node --test tests/review.test.mjs
 .venv/bin/python -m unittest discover -s tests -v
 
 # 별도 터미널: 임시 DB + 코치 응답만 모의 처리하는 테스트 서버
@@ -210,6 +211,9 @@ node tests/completion-protocol.cjs
 
 - `client/`: Monaco 편집기, 한국어 UI, 브라우저 녹화와 IndexedDB 전송 대기열
 - `coach/`: 세션·채점·미디어·로컬 전사·JDT LS·Codex 연결
+- `coach/events.py`에서 중복 전송과 순서가 뒤바뀐 수정을 판정합니다. 최대 200개 이벤트를 한 트랜잭션에 기록하고, 형식 오류가 있으면 그 앞까지 저장합니다. 마감 후 도착한 수정은 기록에만 남습니다.
+- `coach/metrics.py`에서 성장 지표는 문제별 첫 시도, 복습 추천은 가장 최근 풀이를 기준으로 계산합니다. `coach/attempts.py`는 재도전 판정과 스냅샷 검사를 담당합니다.
+- `client/review.js`에서 현재 세션을 받아 복기 보고서와 타임라인을 만듭니다.
 - `server.py`: localhost HTTP 서버 및 기존 기록 API
 - `tests/`: 데이터/실행/브라우저 검증
 - `SPEC.md`: 확정된 요구사항과 설계 근거

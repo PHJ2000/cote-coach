@@ -1,3 +1,4 @@
+import {eventLabels,markerKinds,reportHtml,messagesHtml,reviewEnd,timelineMarkers,gapLabels,gapTime,screenRecordings,recordingGaps,recordingStates,recordingNotice,metricsHtml} from './review.js';
 import './style.css';
 import {localChoice,bindLocalChoice,sessionPrivacy,selfReviewPanel,bindSelfReview} from './self-review.js';
 import {formatSessionClock} from './session-clock.js';
@@ -455,46 +456,15 @@ function importParams(){return $('#import-params').value.split(',').map(x=>x.tri
 function importData(){const returns=$('#import-return').value;return {title:$('#import-title').value,url:$('#import-url').value,level:Number($('#import-level').value),description:$('#import-description').value,tags:$('#import-tags').value.split(',').map(x=>x.trim()).filter(Boolean),returns,method:$('#import-method').value,params:importParams(),starter:$('#import-starter').value,tests:$$('.import-case').map(row=>{const raw=$('.case-expected',row).value.trim();return {args:JSON.parse($('.case-args',row).value),expected:returns==='String'&&!raw.startsWith('"')?raw:JSON.parse(raw),public:$('.case-public',row).checked};})};}
 
 /* ───────────── Review ───────────── */
-const eventLabels={start:'연습 시작',code:'코드 수정',run:'예제 실행',submit:'제출',result:'실행 결과',switch:'문제 전환',hint:'힌트 사용',deadline:'제한 시간 종료',finish:'연습 종료',recording_gap:'기록 중단',note:'생각 메모',recording_start:'녹화 시작',recording_stop:'녹화 종료',paste:'붙여넣기',blur:'앱 포커스 이탈',focus:'앱 복귀',coach:'복기 대화'};
-const markerKinds={run:'run',submit:'submit',result:'result',hint:'hint',note:'note',recording_gap:'gap',deadline:'deadline',switch:'switch',paste:'paste'};
-function reportHtml(report){if(!report)return '';return `<section class="report card"><p class="eyebrow accent">${icon('flag',13)} Your next step</p><h2>이번 연습에서 다음 연습으로</h2><p class="report-summary">${esc(report.summary)}</p>
- ${(report.process_review||[]).length?`<h3>풀이 흐름에서 찾은 점</h3>${report.process_review.map(p=>`<article class="finding"><div class="finding-top"><button type="button" class="time-link" data-seek="${p.start_ms}">${fmt(p.start_ms)}–${fmt(p.end_ms)}</button><strong>${esc(p.stage)}</strong></div><p>${esc(p.observation)}</p><p class="muted">${esc(p.interpretation)}</p></article>`).join('')}`:''}
- ${(report.strengths||[]).length?`<h3>계속 유지할 점</h3><ul class="good-list">${report.strengths.map(x=>`<li>${icon('check',14)}<span>${esc(x)}</span></li>`).join('')}</ul>`:''}
- ${(report.weaknesses||[]).length?`<h3>우선 고칠 점</h3>`:''}${(report.weaknesses||[]).map(w=>`<article class="finding"><div class="finding-top">${w.priority?tag('우선순위 '+w.priority):''}${tag(w.skill||w.tag,'violet')}${tag('확신 '+w.confidence)}<button type="button" class="time-link" data-seek="${w.evidence_ms}">${icon('play',11)} ${fmt(w.evidence_ms)}</button></div><h4>${esc(w.observation)}</h4><dl><dt>가능한 원인</dt><dd>${esc(w.hypothesis)}</dd><dt>다음 행동</dt><dd>${esc(w.next_action)}</dd></dl></article>`).join('')}
- ${report.progress_comparison?`<h3>지난 연습과 비교</h3><p>${esc(report.progress_comparison)}</p>`:''}
- <h3>다음 훈련</h3>${(report.practice_plan||[]).length?report.practice_plan.map(p=>`<article class="finding"><div class="finding-top">${tag(p.minutes+'분')}<strong>${esc(p.target)}</strong></div><p>${esc(p.exercise)}</p><dl><dt>성공 기준</dt><dd>${esc(p.success_criteria)}</dd><dt>다른 문제에서 확인</dt><dd>${esc(p.transfer_check)}</dd></dl></article>`).join(''):`<ol class="next-list">${(report.next_practice||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`}
- ${(report.limitations||[]).length?`<details class="usage"><summary>분석에 사용한 자료와 한계</summary><ul>${report.limitations.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}<p class="fine">이번 세션의 관찰이에요. 재풀이와 비슷한 새 문제에서 다시 확인하세요.</p></section>`;}
-function messagesHtml(){
- const list=session.messages.filter(m=>m.kind!=='hint');
- if(!list.length)return `<div class="chat-empty">${icon('chat',20)}<p><strong>분석 시작</strong>을 누르면 Codex가 기록을 보고 당시 판단을 묻는 질문부터 해요. 답변을 주고받은 뒤 <strong>최종 보고서</strong>를 만들어요.</p></div>`;
- return list.map(m=>`<article class="chat-entry">${m.question?`<div class="user-message">${esc(m.question)}</div>`:''}<div class="coach-message"><div class="chat-meta"><span class="coach-avatar sm">${icon('spark',12)}</span>Codex <span>${esc(m.model)} · ${esc(m.effort)}</span></div><div class="chat-text">${esc(m.answer.message)}</div>${(m.answer.questions||[]).map(q=>`<div class="coach-question"><button type="button" class="time-link" data-seek="${q.ms}">${icon('play',11)} ${fmt(q.ms)}</button><span>${esc(q.question)}</span></div>`).join('')}${m.usage?`<details class="usage"><summary>사용량</summary><pre>${esc(JSON.stringify(m.usage,null,2))}</pre></details>`:''}</div></article>`).join('');
-}
-function reviewEnd(){return Math.max(1000,(session.ended||session.started)-session.started,...session.events.filter(e=>e.kind!=='coach').map(e=>e.ms));}
-function timelineMarkers(end){
- const pct=ms=>Math.min(100,Math.max(0,ms/end*100));
- const events=session.events.filter(e=>markerKinds[e.kind]).map(e=>{let tone=markerKinds[e.kind];if(e.kind==='result')tone=e.payload.passed===e.payload.total?'pass':'fail';const title=`${fmt(e.ms)} ${eventLabels[e.kind]||e.kind}${e.kind==='result'?` ${e.payload.passed}/${e.payload.total}`:''}${e.kind==='note'?' · '+(e.payload.text||''):''}`;return `<button type="button" class="mk ${tone}" style="left:${pct(e.ms)}%" data-seek="${e.ms}" data-event-pid="${esc(e.pid)}" title="${esc(title)}" aria-label="${esc(title)}"></button>`;});
- const hints=session.messages.filter(m=>m.kind==='hint').map(m=>{const ms=(m.requested_at??m.at)-session.started;return `<button type="button" data-event-pid="${esc(m.pid)}" class="mk hint" style="left:${pct(ms)}%" data-seek="${ms}" title="${fmt(ms)} 힌트" aria-label="${fmt(ms)} 힌트"></button>`;});
- const speech=session.transcripts.map(t=>`<i class="speech" style="left:${pct(t.start_ms)}%;width:${Math.max(.4,pct(t.end_ms)-pct(t.start_ms))}%" title="${esc(t.text)}"></i>`);
- const gaps=recordingGaps().map(g=>`<button type="button" class="recording-gap-bar" style="left:${pct(g.start_ms)}%;width:${Math.max(.4,pct(g.end_ms)-pct(g.start_ms))}%" data-seek="${g.start_ms}" title="${gapTime(g.start_ms)}–${gapTime(g.end_ms)} ${gapLabels[g.kind]||'녹화 범위 확인 필요'}" aria-label="${gapTime(g.start_ms)}–${gapTime(g.end_ms)} ${gapLabels[g.kind]||'녹화 범위 확인 필요'}"></button>`);
- return `<div class="tl-lane events">${events.join('')}${hints.join('')}</div><div class="tl-lane speech-lane">${speech.join('')}</div><div class="tl-lane gap-lane">${gaps.join('')}</div>`;
-}
-const gapLabels={not_recorded:'녹화되지 않은 시간',missing:'녹화 조각 누락',unconfirmed:'녹화 범위 확인 필요'};
-const gapTime=ms=>`${fmt(ms)}.${Math.floor(ms%1000/100)}`;
-function screenRecordings(){return session.media.filter(m=>m.kind==='screen').sort((a,b)=>a.start_ms-b.start_ms);}
-function recordingGaps(){
- if(session.recording_gaps)return session.recording_gaps;
- // Compatibility with an already running older server: no invented end time.
- return screenRecordings().filter(m=>m.status!=='complete').map((m,i,list)=>({start_ms:m.start_ms,end_ms:screenRecordings().find(x=>x.start_ms>m.start_ms)?.start_ms||reviewEnd(),kind:'unconfirmed'}));
-}
 function renderRecordingSegments(){
  const el=$('#recording-segments');if(!el)return;
  if(session.local_only)return;
- const screens=screenRecordings();
- el.innerHTML=`<div class="recording-toolbar"><strong>녹화 ${screens.length}구간</strong>${screens.some(m=>m.playable)?btn('처음부터 이어보기','replay-all','sm'):''}${btn('미전송 기록 다시 확인','refresh-recordings','sm ghost')}</div><p class="fine">각 구간을 시간순으로 이어 재생해요. 녹화되지 않은 시간은 건너뛰며 복구된 영상으로 표시하지 않아요.</p><div class="recording-segment-list">${screens.map((m,i)=>`<button type="button" class="chip" data-seek="${m.start_ms}" ${m.playable?'':'disabled'}>구간 ${i+1} · ${fmt(m.start_ms)}–${m.end_ms==null?'종료 미확인':fmt(m.end_ms)}${m.status==='complete'?'':' · '+esc(recordingStates[m.status]||m.status)}</button>`).join('')}</div>${recordingGaps().map(g=>`<button type="button" class="recording-gap-link" data-seek="${g.start_ms}">${gapTime(g.start_ms)}–${gapTime(g.end_ms)} · ${gapLabels[g.kind]||'녹화 범위 확인 필요'}</button>`).join('')}`;
+ const screens=screenRecordings(session);
+ el.innerHTML=`<div class="recording-toolbar"><strong>녹화 ${screens.length}구간</strong>${screens.some(m=>m.playable)?btn('처음부터 이어보기','replay-all','sm'):''}${btn('미전송 기록 다시 확인','refresh-recordings','sm ghost')}</div><p class="fine">각 구간을 시간순으로 이어 재생해요. 녹화되지 않은 시간은 건너뛰며 복구된 영상으로 표시하지 않아요.</p><div class="recording-segment-list">${screens.map((m,i)=>`<button type="button" class="chip" data-seek="${m.start_ms}" ${m.playable?'':'disabled'}>구간 ${i+1} · ${fmt(m.start_ms)}–${m.end_ms==null?'종료 미확인':fmt(m.end_ms)}${m.status==='complete'?'':' · '+esc(recordingStates[m.status]||m.status)}</button>`).join('')}</div>${recordingGaps(session).map(g=>`<button type="button" class="recording-gap-link" data-seek="${g.start_ms}">${gapTime(g.start_ms)}–${gapTime(g.end_ms)} · ${gapLabels[g.kind]||'녹화 범위 확인 필요'}</button>`).join('')}`;
 }
 function setupPlayback(){
  const video=$('#replay-video');if(!video)return;
- playback=createSegmentPlayback({video,segments:screenRecordings(),onTime:ms=>seek(ms,true),onDuration:(id,end)=>{const media=session.media.find(m=>m.segment===id);if(media){media.playback_end_ms=end;}},onState:info=>{
+ playback=createSegmentPlayback({video,segments:screenRecordings(session),onTime:ms=>seek(ms,true),onDuration:(id,end)=>{const media=session.media.find(m=>m.segment===id);if(media){media.playback_end_ms=end;}},onState:info=>{
   const gap=$('#replay-gap'),state=$('#playback-state');if(!gap||!state)return;
   gap.hidden=!['gap','error'].includes(info.state);
   if(info.state==='gap'||info.state==='error')gap.innerHTML=`<div><strong>${info.state==='error'?'이 녹화 구간을 재생하지 못했어요.':'이 시각에 재생할 녹화가 없어요.'}</strong><p>코드와 사건 기록은 아래 시간축에서 계속 볼 수 있어요.</p>${info.next?btn('다음 녹화부터 보기','replay-next','sm'):''}</div>`;
@@ -503,32 +473,26 @@ function setupPlayback(){
   else if(info.state==='paused')state.textContent='재생 버튼을 눌러 이어서 보세요.';
  }});
 }
-const recordingStates={pending:'업로드 대기 중인 조각이 있어요',missing:'조각이 누락됐어요',unconfirmed:'종료 확인이 없어 끝부분 누락 여부를 알 수 없어요',recording:'녹화 종료가 아직 기록되지 않았어요'};
-function recordingNotice(){
- const list=session.media.filter(m=>m.kind==='screen'&&(m.status!=='complete'||m.ended==='interrupted'));if(!list.length)return '';
- return `<div class="recording-notice">${list.map(m=>`<p class="fine error-text">${icon('alert',12)} ${fmt(m.start_ms)} 녹화: ${m.status==='complete'?'중간에 중단됐어요 (저장된 조각은 모두 있어요)':esc(recordingStates[m.status]||m.status)}${m.missing_count?` · 누락 ${m.missing_count}개${m.expected_chunks!=null?` / 전체 ${m.expected_chunks}개`:''}`:''}${m.playable?'':' · 재생할 수 없어요'}</p>`).join('')}<p class="fine">미전송 기록이 남은 브라우저에서 이 기록을 다시 열면 자동으로 보내고 상태를 다시 계산해요.</p></div>`;
-}
-function metricsHtml(){const grading=session.jobs?.some(j=>j.kind==='java'&&['queued','running'].includes(j.status));return (session.metrics||[]).map(m=>{const candidate=session.retry_candidates?.find(c=>c.pid===m.pid),unknown=candidate?.code==='GRADE_UNAVAILABLE';return `<div class="metric"><div class="metric-title"><strong>${esc(m.title)}</strong><span class="status ${m.passed_in_time?'pass':'fail'}">${grading?'채점 중':unknown?'채점 결과 확인 불가':m.passed_in_time?'시간 내 통과':'미통과 / 제출 없음'}</span></div><div class="metric-nums"><div><span>사용 시간</span><b>${m.minutes}<small>분</small></b></div><div><span>첫 실행</span><b>${m.first_run_ms===null?'—':fmt(m.first_run_ms)}</b></div><div><span>실행</span><b>${m.runs}<small>회</small></b></div><div><span>힌트</span><b>${m.hints}<small>회</small></b></div></div></div>`;}).join('');}
 async function openReview(id,intent=navigationGeneration){
  if(intent!==navigationGeneration)return;
  cleanup();const generation=navigationGeneration;let s;
  try{s=await api('/api/v2/session/'+id);}catch(error){if(generation===navigationGeneration)throw error;return;}
  if(generation!==navigationGeneration)return;
  session=s;route='review';serverOffset=session.now-Date.now();save('lab-active',null);document.body.classList.add('in-review');
- const end=reviewEnd();pid=session.problems[0].id;reviewTime=0;const hints=session.messages.filter(m=>m.kind==='hint');const hasVideo=session.media.some(m=>m.kind==='screen'&&m.playable);
+ const end=reviewEnd(session);pid=session.problems[0].id;reviewTime=0;const hints=session.messages.filter(m=>m.kind==='hint');const hasVideo=session.media.some(m=>m.kind==='screen'&&m.playable);
  $('#app').innerHTML=`<div class="review ${s.local_only?'local-review':''}">
  <header class="rv-top"><button type="button" class="btn ghost sm" data-action="review-home">${icon('left',14)} 대시보드</button><div class="rv-title"><h1>${esc(session.title)}</h1><div class="rv-meta"><span class="mode-chip ${session.mode}">${modeLabel(session.mode)}</span><span>${date(session.started)}</span><span>${session.duration}분</span><span>${resourceLabel[session.resources]}</span></div></div><div class="rv-actions">${btn(`${icon('mic',14)} 음성 전사`,'transcribe','sm')}${btn(`${icon('download',14)} 기록 JSON`,'export-evidence','sm ghost')}<button type="button" class="icon-btn" data-action="theme" aria-label="테마 전환">${icon(theme()==='light'?'moon':'sun',17)}</button></div></header>
  <div class="rv-body">
   <div class="rv-main">
-   <section class="metrics" aria-label="풀이 과정에서 확인한 사실">${metricsHtml()}</section>
+   <section class="metrics" aria-label="풀이 과정에서 확인한 사실">${metricsHtml(session)}</section>
    <div id="retry-registrations">${session.problems.map((p,index)=>`<div id="retry-registration-${index}"></div>`).join('')}</div>
    ${session.retry?'<div id="retry-comparison"></div>':''}
    <section class="card player"><div class="video-box" id="video-box">${s.local_only?'로컬 연습 · 시간축에서 코드와 실행 결과를 확인하세요.':hasVideo?'<video id="replay-video" controls preload="metadata"></video><div id="replay-gap" class="replay-gap" hidden></div>':empty('저장된 녹화가 없어요','브라우저의 미전송 기록을 복구하거나 코드 이력으로 복기할 수 있어요.')}</div>
     <div class="timeline"><div class="tl-head"><span id="replay-clock" class="tl-clock">00:00</span><span class="tl-end">/ ${fmt(end)}</span><div class="tl-legend"><span><i class="run"></i>실행</span><span><i class="submit"></i>제출</span><span><i class="pass"></i>통과</span><span><i class="fail"></i>실패</span><span><i class="hint"></i>힌트</span><span><i class="note"></i>메모</span><span><i class="speech"></i>발언</span></div></div>
-     <div class="tl-track"><div id="tl-markers">${timelineMarkers(end)}</div><input type="range" id="timeline" min="0" max="${end}" value="0" step="1000" aria-label="연습 시간축"><div class="tl-fill" id="tl-fill"></div></div></div>
+     <div class="tl-track"><div id="tl-markers">${timelineMarkers(session, end)}</div><input type="range" id="timeline" min="0" max="${end}" value="0" step="1000" aria-label="연습 시간축"><div class="tl-fill" id="tl-fill"></div></div></div>
     <div class="replay-tools"><select id="replay-problem" aria-label="다시 볼 문제">${session.problems.map(p=>`<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select>${btn(`${icon('camera',14)} 이 장면 첨부`,'frame','sm')}<div id="frame-list" class="frame-list"></div></div>
     <div id="recording-segments" class="recording-segments"></div><p id="playback-state" class="fine" role="status"></p>
-    <div id="replay-caption" class="replay-caption">시각을 선택하면 그때의 코드와 발언을 확인할 수 있어요.</div><div id="recording-notice">${recordingNotice()}</div></section>
+    <div id="replay-caption" class="replay-caption">시각을 선택하면 그때의 코드와 발언을 확인할 수 있어요.</div><div id="recording-notice">${recordingNotice(session)}</div></section>
    <section class="card tabs-card"><div class="tabs" role="tablist">${[['code','그때의 코드','code'],['events','사건 기록','history'],...(s.local_only?[]:[['speech','말로 남긴 생각','mic']]),...(hints.length?[['hints',`힌트 ${hints.length}`,'bulb']]:[])].map(([k,t,i],n)=>`<button type="button" role="tab" class="${n===0?'on':''}" data-tab="${k}">${icon(i,14)} ${t}</button>`).join('')}</div>
     <div data-panel="code"><pre id="replay-code" class="replay-code"></pre><div id="replay-result"></div></div>
     <div data-panel="events" hidden><div class="panel-tools"><label class="inline-check"><input type="checkbox" id="show-edits"> 코드 수정 포함</label></div><div id="event-list" class="event-list"></div></div>
@@ -543,14 +507,14 @@ async function openReview(id,intent=navigationGeneration){
     <details class="model-box" ${session.model?'':'open'}><summary><span>${icon('spark',14)} 모델</span><span id="review-model-summary" class="muted">${esc(session.model?`${session.model} · ${session.effort}`:'선택 필요')}</span></summary>${modelFields('review-')}</details>
     <div class="coach-actions">${btn(`${icon('spark',14)} 분석 시작`,'analyze','primary')}${btn(`${icon('flag',14)} 최종 보고서`,'report')}</div>
     <div id="coach-progress"></div>
-    <div id="chat-messages" class="chat">${messagesHtml()}</div>
+    <div id="chat-messages" class="chat">${messagesHtml(session)}</div>
     <div class="reply-box"><label for="reply" class="sr-only">나의 복기 답변</label><textarea id="reply" rows="3" maxlength="20000" placeholder="코치의 질문에 답하거나 당시 의도를 설명해 주세요."></textarea><div class="reply-actions">${btn(`${icon('mic',14)} 음성으로 답하기`,'voice','sm ghost')}${btn(`답변 보내기 ${icon('send',13)}`,'reply','primary sm')}</div></div>
     <p class="fine">분석할 때 코드·로그·전사문·첨부 장면이 Codex에 전달돼요. 영상 전체를 자동으로 해석하지는 않아요.</p></section>
   </aside>
  </div></div>`;
  bindSelfReview(s,api,()=>({
    pid:$('#replay-problem').value,
-   ms:Math.min(reviewEnd(),Math.max(0,Math.round(reviewTime)))
+   ms:Math.min(reviewEnd(session),Math.max(0,Math.round(reviewTime)))
  }));
  if(s.local_only){
   $('.coach-card').hidden=true;
@@ -561,7 +525,7 @@ async function openReview(id,intent=navigationGeneration){
  if(generation!==navigationGeneration||route!=='review'||session?.id!==id)return;
  if(session.jobs.some(j=>j.status==='running'||j.status==='queued'))pollReviewJobs();
 }
-function refreshMarkers(){const el=$('#tl-markers');if(el)el.innerHTML=timelineMarkers(reviewEnd());}
+function refreshMarkers(){const el=$('#tl-markers');if(el)el.innerHTML=timelineMarkers(session, reviewEnd(session));}
 async function pollReviewJobs(){
  const sid=session.id,jobs=session.jobs.filter(j=>j.status==='running'||j.status==='queued');if(!jobs.length)return;
  $('#coach-progress').innerHTML='<div class="job-progress"><span class="spinner"></span>마감 채점 또는 저장된 작업을 마무리하는 중이에요…</div>';const gen=viewGeneration;
@@ -569,10 +533,10 @@ async function pollReviewJobs(){
   const s=await api('/api/v2/session/'+sid);if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;
   const hadJava=session.jobs.some(j=>j.kind==='java'&&['running','queued'].includes(j.status));session=s;
   const javaPending=s.jobs.some(j=>j.kind==='java'&&['running','queued'].includes(j.status));
-  if(hadJava&&!javaPending){$('.metrics').innerHTML=metricsHtml();await refreshRetryReview();}
+  if(hadJava&&!javaPending){$('.metrics').innerHTML=metricsHtml(session);await refreshRetryReview();}
   if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;
   if(s.jobs.some(j=>j.status==='running'||j.status==='queued'))pollReviewJobs();
-  else{$('#coach-progress').innerHTML='';$('.metrics').innerHTML=metricsHtml();if(!hadJava)await refreshRetryReview();if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;refreshMarkers();seek(reviewTime);}
+  else{$('#coach-progress').innerHTML='';$('.metrics').innerHTML=metricsHtml(session);if(!hadJava)await refreshRetryReview();if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;refreshMarkers();seek(reviewTime);}
  }catch(e){if(route==='review'&&viewGeneration===gen&&session?.id===sid)toast(e.message);}},1600);
 }
 function renderEvents(){const edits=$('#show-edits')?.checked;const events=session.events.filter(e=>eventLabels[e.kind]&&(edits||e.kind!=='code'));$('#event-list').innerHTML=events.map(e=>{const tone=e.kind==='result'?(e.payload.passed===e.payload.total?'pass':'fail'):markerKinds[e.kind]||'';return `<button type="button" class="event ${e.kind==='recording_gap'?'warning':''}" data-seek="${e.ms}" data-event-pid="${esc(e.pid)}"><time>${fmt(e.ms)}</time><i class="ev-dot ${tone}"></i><span>${eventLabels[e.kind]}</span><small>${esc(e.kind==='result'?`${e.payload.passed}/${e.payload.total} 통과`:e.kind==='note'?e.payload.text:session.problems.find(p=>p.id===e.pid)?.title||'')}</small></button>`;}).join('')||'<p class="muted">표시할 사건이 없어요.</p>';}
@@ -590,7 +554,7 @@ async function coach(kind){
  if(currentJob&&['analyze','reply','report'].includes(kind))throw new Error('진행 중인 작업이 끝난 뒤 요청하세요.');const settings=selectedModel('review-');if(!settings.model||!settings.effort){$('.coach-card .model-box').open=true;throw new Error('모델과 추론 수준을 선택하세요.');}if(kind==='reply'&&!$('#reply').value.trim())throw new Error('복기 답변을 입력해 주세요.');
  const message=['reply','report'].includes(kind)?$('#reply').value:'';const {job_id}=await api('/api/v2/chat',{sid:session.id,kind,message,...settings});coachBusy(true);
  $('#coach-progress').innerHTML=`<div class="job-progress"><span class="spinner"></span><span class="jp-text">Codex가 기록을 살펴보고 있어요…</span>${btn('중단','cancel','sm ghost')}</div>`;
- try{await watchJob(job_id,j=>{const t=$('#coach-progress .jp-text');if(t)t.textContent=j.text&&!j.text.trimStart().startsWith('{')?j.text:'복기 응답을 작성하고 있어요…';});session=await api('/api/v2/session/'+session.id);$('#chat-messages').innerHTML=messagesHtml();$('#report-area').innerHTML=reportHtml(session.report);if(['reply','report'].includes(kind))$('#reply').value='';renderEvents();renderTranscripts();const c=$('#chat-messages');c.scrollTop=c.scrollHeight;if(kind==='report')$('#report-area').scrollIntoView({behavior:'smooth',block:'start'});}
+ try{await watchJob(job_id,j=>{const t=$('#coach-progress .jp-text');if(t)t.textContent=j.text&&!j.text.trimStart().startsWith('{')?j.text:'복기 응답을 작성하고 있어요…';});session=await api('/api/v2/session/'+session.id);$('#chat-messages').innerHTML=messagesHtml(session);$('#report-area').innerHTML=reportHtml(session.report);if(['reply','report'].includes(kind))$('#reply').value='';renderEvents();renderTranscripts();const c=$('#chat-messages');c.scrollTop=c.scrollHeight;if(kind==='report')$('#report-area').scrollIntoView({behavior:'smooth',block:'start'});}
  finally{$('#coach-progress').innerHTML='';coachBusy(false);}
 }
 async function transcribe(){
