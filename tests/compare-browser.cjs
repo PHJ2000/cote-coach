@@ -124,6 +124,49 @@ const right = `class Solution {
       await diff.click();
       await expect(status).toContainText('변경 구간');
     }
+    // Save a named failing frame without leaving the comparison panel.
+    await p.locator('[data-version="0"]').selectOption({ label: await p.locator(
+      '[data-version="0"] option', { hasText: '전체 제출 · 실패' },
+    ).first().innerText() });
+    await p.locator('[data-jump-version="0"]').click();
+    await p.locator('#mark-time').click();
+    const name = p.locator('#mark-list input');
+    await name.fill('<b>중복</b> "조건"');
+    await p.fill('[name=next_action]', '중복 원소를 포함해 보기');
+    await expect(p.locator('#compare-mark')).toBeHidden();
+    const save = async () => {
+      await p.locator('#self-review-form [type=submit]').click();
+      await expect(p.locator('#self-review-status')).toContainText('저장했어요');
+    };
+    await save();
+    const quick = p.locator('#compare-mark');
+    await expect(quick).toBeVisible();
+    await quick.selectOption({ index: 1 });
+    await expect(label(0)).toContainText('표시 · <b>중복</b>');
+    await expect(label(1)).toContainText('전체 제출 · 통과');
+    await expect(status).toContainText('변경 구간');
+    await name.fill('두 수의 합을 놓친 순간');
+    await save();
+    await expect(label(0)).toContainText('두 수의 합을 놓친 순간');
+    for (const width of [390, 1430]) {
+      await p.setViewportSize({ width, height: 1000 });
+      await p.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1);
+      await p.locator('.tabs-card').evaluate((node) => {
+        node.scrollIntoView({ block: 'start', behavior: 'instant' });
+        window.scrollBy({ top: -125, behavior: 'instant' });
+      });
+      if (process.env.PRACTICE_SCREENSHOTS)
+        await p.screenshot({ path: join(process.env.PRACTICE_SCREENSHOTS, 'marks-' + width + '.png') });
+    }
+    await p.selectOption('#replay-problem', 'brackets');
+    await expect(quick).toBeHidden();
+    await p.selectOption('#replay-problem', 'pair');
+    await expect(label(0)).toContainText('두 수의 합을 놓친 순간');
+    await p.locator('#mark-list button').last().click();
+    await save();
+    await expect(quick).toBeHidden();
+    await expect(label(0)).toContainText('전체 제출 · 실패');
+    await expect(p.locator('[data-version="0"] option[value^="mark:"]')).toHaveCount(0);
     await p.locator('[data-action=review-home]').click();
     await expect(p.locator('.compare-diff')).toHaveCount(0);
     const after = await (await p.request.get('/api/v2/session/' + sid)).json();

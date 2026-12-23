@@ -103,7 +103,7 @@ function bindMarks(session, form, position, status) {
   }};
 }
 
-export function bindSelfReview(session,api,position) {
+export function bindSelfReview(session,api,position,onSaved) {
   const form = $('#self-review-form');
   if(!form)return;
   const status = $('#self-review-status');
@@ -125,6 +125,7 @@ export function bindSelfReview(session,api,position) {
       const value=await api('/api/v2/self-review',{sid:session.id,...fields,revision:base});
       revision=value.revision;
       session.self_review=value;
+      if(form.isConnected)onSaved?.(value);
       saved(fields,base);
       if(edit===before)delete form.dataset.dirty;
       status.textContent=edit===before?'복기를 저장했어요.':'저장 이후 변경 사항이 있어요.';

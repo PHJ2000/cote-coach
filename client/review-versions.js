@@ -118,6 +118,26 @@ export function reviewVersions(session, pid) {
   return [{ key: 'start', label: '시작 코드', code: problem.starter, ms: 0 }, ...attempts];
 }
 
+// Bookmarks point at the same frame as the timeline, not at a later saved solution.
+export function markedVersions(session, pid, base) {
+  const marks = session.self_review?.bookmarks;
+  if (session.status !== 'completed' || !base.length || !Array.isArray(marks)) return [];
+  const end = base.find((v) => v.key === 'end');
+  return marks
+    .filter((mark) => mark.pid === pid && Number.isSafeInteger(mark.ms) && mark.ms >= 0)
+    .map(({ ms, label }) => {
+      const following = base.find((v) => v.ms > ms && v.status === 'passed');
+      return {
+        key: 'mark:' + ms,
+        label: '표시 · ' + label,
+        ms,
+        code: reviewFrame(session, pid, ms).code,
+        target: following ?? end,
+      };
+    })
+    .sort((a, b) => a.ms - b.ms);
+}
+
 export function suggestedPair(versions) {
   let failure;
   for (const entry of versions) {

@@ -131,7 +131,7 @@ export function createEditor(el,{sid,pid,code,training,api,onChange,onCursor,err
  editor.onDidChangeModelContent(e=>{
   if(changing)return;onChange(editor.getValue(),e.changes.map(c=>({offset:c.rangeOffset,length:c.rangeLength,text:c.text})));clearTimeout(diagTimer);
   monaco.editor.setModelMarkers(editor.getModel(),'java',[]);
-  if(training)diagTimer=setTimeout(async()=>{const model=editor.getModel();if(!model)return;const state=snapshot(model);try{const r=await request('diagnostics',null,state);if(!state.valid())return;monaco.editor.setModelMarkers(model,'java',(r?.diagnostics||[]).map(d=>({startLineNumber:d.range.start.line+1,startColumn:d.range.start.character+1,endLineNumber:d.range.end.line+1,endColumn:d.range.end.character+1,message:d.message,severity:d.severity===1?monaco.MarkerSeverity.Error:monaco.MarkerSeverity.Warning})));}catch(err){if(state.valid())owner.error(err.message);}},1300);
+  if(training)diagTimer=setTimeout(async()=>{const model=editor.getModel();if(!model)return;const state=snapshot(model);try{const r=await request('diagnostics',null,state);if(!state.valid()||!owner.training||!r)return;monaco.editor.setModelMarkers(model,'java',r.diagnostics.map(d=>({startLineNumber:d.range.start.line+1,startColumn:d.range.start.character+1,endLineNumber:d.range.end.line+1,endColumn:d.range.end.character+1,message:d.message,severity:d.severity===1?monaco.MarkerSeverity.Error:monaco.MarkerSeverity.Warning})));}catch(err){if(state.valid()&&owner.training)owner.error(err.message);}},1300);
  });
  let lastCursor=0;editor.onDidChangeCursorPosition(e=>{if(Date.now()-lastCursor>1500){lastCursor=Date.now();onCursor?.(e.position);}});
  return {editor,value:()=>editor.getValue(),set(pid,code){

@@ -60,7 +60,10 @@ class JavaIDE:
                 self.projects_ready.notify_all()
         if method=='textDocument/publishDiagnostics':
             with self.diagnostics_ready:
-                self.diagnostics[params['uri']]=params
+                uri = params['uri']
+                if uri not in self.documents or params.get('version') not in (None, self.documents[uri]):
+                    return
+                self.diagnostics[uri] = params
                 self.diagnostics_ready.notify_all()
     def request(self,key,code,op,line=0,character=0,context=None,resolve_id=None):
         ticket=uuid.uuid4().hex
@@ -88,8 +91,12 @@ class JavaIDE:
                         raise RuntimeError('Java 프로젝트 준비 시간이 초과되었습니다. 다시 시도해 주세요.')
             changed=self.document_codes.get(uri)!=code
             if changed:
-                version=self.documents.get(uri,0)+1;self.documents[uri]=version;self.document_codes[uri]=code
-                with self.diagnostics_ready:self.diagnostics.pop(uri,None)
+                with self.diagnostics_ready:
+                    version = self.documents.get(uri, 0) + 1
+                    self.documents[uri] = version
+                    self.document_codes[uri] = code
+                    self.diagnostics.pop(uri, None)
+                    self.diagnostics_ready.notify_all()
                 if version==1:
                     source.write_text(code)
                     self.rpc.notify('textDocument/didOpen',{'textDocument':{'uri':uri,'languageId':'java','version':version,'text':code}})
@@ -110,7 +117,17 @@ class JavaIDE:
             if op=='hover':return self.rpc.call('textDocument/hover',params,timeout=15)
             self.rpc.call('textDocument/documentSymbol',{'textDocument':{'uri':uri}},timeout=15)
             if op=='prepare':return {'ready':True}
-            with self.diagnostics_ready:
-                self.diagnostics_ready.wait_for(lambda:uri in self.diagnostics and self.diagnostics[uri].get('version',version)==version,timeout=1)
-                result=self.diagnostics.get(uri,{})
-                return {'diagnostics':result.get('diagnostics',[]) if result.get('version',version)==version else [],'version':version}
+        # Do not hold the completion lock while JDT asynchronously publishes errors.
+        return self._wait_diagnostics(uri, version)
+
+    def _wait_diagnostics(self, uri, version, timeout=3):
+        with self.diagnostics_ready:
+            ready = self.diagnostics_ready.wait_for(
+                lambda: self.documents.get(uri) != version or uri in self.diagnostics,
+                timeout=timeout,
+            )
+            if self.documents.get(uri) != version:
+                return None
+            if not ready:
+                raise ValueError("Java 진단을 아직 받지 못했어요. 다음 편집 때 다시 확인합니다.")
+            return {'diagnostics': self.diagnostics[uri]['diagnostics'], 'version': version}

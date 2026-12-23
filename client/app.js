@@ -519,7 +519,11 @@ async function openReview(id,intent=navigationGeneration){
  bindSelfReview(s,api,()=>({
    pid:$('#replay-problem').value,
    ms:Math.min(reviewEnd(session),Math.max(0,Math.round(reviewTime)))
- }));
+ }),value=>{
+   if(session?.id!==s.id || (session.self_review?.revision||0)>value.revision)return;
+   session.self_review=value;
+   comparison?.show(session,$('#replay-problem').value,reviewTime,$('#replay-code').textContent);
+ });
  if(s.local_only){
   $('.coach-card').hidden=true;
   if(!s.report)$('#report-area').hidden=true;

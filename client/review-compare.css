@@ -47,3 +47,25 @@
   border-radius: var(--r);
   border: 1px solid var(--line);
 }
+
+.compare-marks {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.compare-marks label {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 13px;
+  font-weight: 600;
+}
+.compare-marks select {
+  min-width: 0;
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.compare-marks .fine {
+  margin: 6px 0 0;
+}
