@@ -1,5 +1,7 @@
 import {eventLabels,markerKinds,reportHtml,messagesHtml,reviewEnd,timelineMarkers,gapLabels,gapTime,screenRecordings,recordingGaps,recordingStates,recordingNotice,metricsHtml} from './review.js';
 import './style.css';
+import {reviewFrame} from './review-versions.js';
+import {createReviewComparison} from './review-compare.js';
 import {localChoice,bindLocalChoice,sessionPrivacy,selfReviewPanel,bindSelfReview} from './self-review.js';
 import {formatSessionClock} from './session-clock.js';
 import {createWorkspaceCoach} from './workspace-coach.js';
@@ -9,7 +11,7 @@ import {createSegmentPlayback} from './segment-playback.js';
 import {createRetryApi,createRetryListController,renderRetryList,renderRetryRegistration,bindRetryRegistration,renderRetryComparison,retryErrorMessage,buildRetryStartPayload} from './retries.js';
 import {$,$$,esc,fmt,date,day,getSaved,save,icon,btn,tag,level,empty,toast,confirmBox,theme,setTheme} from './ui.js';
 
-let workspaceCoach=null,playback=null,captureTask=null,captureGeneration=0,finishing=false,stopTask=null;
+let comparison=null,workspaceCoach=null,playback=null,captureTask=null,captureGeneration=0,finishing=false,stopTask=null;
 let dashboard,health,modelInfo={models:[]},route='home',session=null,pid='',editor=null,recorder=null,voice=null,clock=null,eventQueue=Promise.resolve(),currentJob=null,viewGeneration=0,reviewTime=0,modelError='',deadlineHandled=false,poll=null,perfStart=0,elapsedBase=0;
 let library={query:'',level:'all',tag:''},historyFilter='all';
 let retryApi=null,retryHomeController=null,retryCards=null,retrySetupCard=null,retryBindings=[],navigationGeneration=0;
@@ -37,7 +39,7 @@ function shell(body){
  $('#app').innerHTML=`<div class="app">${rail()}<header class="mobile-top"><a class="brand" href="#" data-route="home"><span class="mark">c<b>/</b></span><span class="brand-text">코테 연습실</span></a><div><button type="button" class="icon-btn" data-action="theme" aria-label="테마 전환">${icon(theme()==='light'?'moon':'sun',17)}</button><button type="button" class="btn primary sm" data-action="setup">${icon('plus',14)} 새 연습</button></div></header><main class="main" id="main"><div class="content">${body}</div></main></div>`;
 }
 function pageHead(eyebrow,title,sub,action=''){return `<header class="page-head"><div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1>${sub?`<p class="sub">${sub}</p>`:''}</div>${action?`<div class="page-actions">${action}</div>`:''}</header>`;}
-function cleanup(){navigationGeneration++;captureGeneration++;retryHomeController?.dispose();retryHomeController=null;disposeRetryBindings();retrySetupCard=null;playback?.dispose();playback=null;workspaceCoach?.dispose();workspaceCoach=null;clearInterval(clock);clearTimeout(poll);editor?.dispose();editor=null;viewGeneration++;document.body.classList.remove('in-workspace','in-review');}
+function cleanup(){navigationGeneration++;comparison?.dispose();comparison=null;captureGeneration++;retryHomeController?.dispose();retryHomeController=null;disposeRetryBindings();retrySetupCard=null;playback?.dispose();playback=null;workspaceCoach?.dispose();workspaceCoach=null;clearInterval(clock);clearTimeout(poll);editor?.dispose();editor=null;viewGeneration++;document.body.classList.remove('in-workspace','in-review');}
 async function navigate(next){
  if(session?.status==='active'&&route==='workspace'&&next!=='workspace'){toast('진행 중인 연습을 먼저 종료해 주세요.');return;}
  cleanup();const generation=navigationGeneration;route=next;
@@ -493,8 +495,9 @@ async function openReview(id,intent=navigationGeneration){
     <div class="replay-tools"><select id="replay-problem" aria-label="다시 볼 문제">${session.problems.map(p=>`<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select>${btn(`${icon('camera',14)} 이 장면 첨부`,'frame','sm')}<div id="frame-list" class="frame-list"></div></div>
     <div id="recording-segments" class="recording-segments"></div><p id="playback-state" class="fine" role="status"></p>
     <div id="replay-caption" class="replay-caption">시각을 선택하면 그때의 코드와 발언을 확인할 수 있어요.</div><div id="recording-notice">${recordingNotice(session)}</div></section>
-   <section class="card tabs-card"><div class="tabs" role="tablist">${[['code','그때의 코드','code'],['events','사건 기록','history'],...(s.local_only?[]:[['speech','말로 남긴 생각','mic']]),...(hints.length?[['hints',`힌트 ${hints.length}`,'bulb']]:[])].map(([k,t,i],n)=>`<button type="button" role="tab" class="${n===0?'on':''}" data-tab="${k}">${icon(i,14)} ${t}</button>`).join('')}</div>
+   <section class="card tabs-card"><div class="tabs" role="tablist">${[['code','그때의 코드','code'],...(s.status==='completed'?[['compare','코드 비교','layers']]:[]),['events','사건 기록','history'],...(s.local_only?[]:[['speech','말로 남긴 생각','mic']]),...(hints.length?[['hints',`힌트 ${hints.length}`,'bulb']]:[])].map(([k,t,i],n)=>`<button type="button" role="tab" aria-selected="${n===0}" class="${n===0?'on':''}" data-tab="${k}">${icon(i,14)} ${t}</button>`).join('')}</div>
     <div data-panel="code"><pre id="replay-code" class="replay-code"></pre><div id="replay-result"></div></div>
+    ${s.status==='completed'?'<div data-panel="compare" hidden></div>':''}
     <div data-panel="events" hidden><div class="panel-tools"><label class="inline-check"><input type="checkbox" id="show-edits"> 코드 수정 포함</label></div><div id="event-list" class="event-list"></div></div>
     <div data-panel="speech" hidden><div class="panel-tools"><p class="muted">로컬 전사 결과예요. 틀린 인식은 직접 고칠 수 있어요.</p>${btn('전사문 저장','save-transcript','sm')}</div><div id="transcript-list"></div></div>
     ${hints.length?`<div data-panel="hints" hidden>${hints.map(m=>`<div class="hint-row"><button type="button" class="time-link" data-event-pid="${esc(m.pid)}" data-seek="${(m.requested_at??m.at)-session.started}">${icon('play',11)} ${fmt((m.requested_at??m.at)-session.started)}</button><div>${m.question?`<p class="muted">${esc(m.question)}</p>`:''}<p>${esc(m.answer.message)}</p></div></div>`).join('')}</div>`:''}
@@ -512,6 +515,7 @@ async function openReview(id,intent=navigationGeneration){
     <p class="fine">분석할 때 코드·로그·전사문·첨부 장면이 Codex에 전달돼요. 영상 전체를 자동으로 해석하지는 않아요.</p></section>
   </aside>
  </div></div>`;
+ if(s.status==='completed')comparison=createReviewComparison($('[data-panel="compare"]'));
  bindSelfReview(s,api,()=>({
    pid:$('#replay-problem').value,
    ms:Math.min(reviewEnd(session),Math.max(0,Math.round(reviewTime)))
@@ -533,7 +537,7 @@ async function pollReviewJobs(){
   const s=await api('/api/v2/session/'+sid);if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;
   const hadJava=session.jobs.some(j=>j.kind==='java'&&['running','queued'].includes(j.status));session=s;
   const javaPending=s.jobs.some(j=>j.kind==='java'&&['running','queued'].includes(j.status));
-  if(hadJava&&!javaPending){$('.metrics').innerHTML=metricsHtml(session);await refreshRetryReview();}
+  if(hadJava&&!javaPending){$('.metrics').innerHTML=metricsHtml(session);seek(reviewTime,true);await refreshRetryReview();}
   if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;
   if(s.jobs.some(j=>j.status==='running'||j.status==='queued'))pollReviewJobs();
   else{$('#coach-progress').innerHTML='';$('.metrics').innerHTML=metricsHtml(session);if(!hadJava)await refreshRetryReview();if(route!=='review'||viewGeneration!==gen||session?.id!==sid)return;refreshMarkers();seek(reviewTime);}
@@ -541,12 +545,25 @@ async function pollReviewJobs(){
 }
 function renderEvents(){const edits=$('#show-edits')?.checked;const events=session.events.filter(e=>eventLabels[e.kind]&&(edits||e.kind!=='code'));$('#event-list').innerHTML=events.map(e=>{const tone=e.kind==='result'?(e.payload.passed===e.payload.total?'pass':'fail'):markerKinds[e.kind]||'';return `<button type="button" class="event ${e.kind==='recording_gap'?'warning':''}" data-seek="${e.ms}" data-event-pid="${esc(e.pid)}"><time>${fmt(e.ms)}</time><i class="ev-dot ${tone}"></i><span>${eventLabels[e.kind]}</span><small>${esc(e.kind==='result'?`${e.payload.passed}/${e.payload.total} 통과`:e.kind==='note'?e.payload.text:session.problems.find(p=>p.id===e.pid)?.title||'')}</small></button>`;}).join('')||'<p class="muted">표시할 사건이 없어요.</p>';}
 function renderTranscripts(){const t=session.transcripts;$('#transcript-list').innerHTML=t.length?t.map((s,i)=>`<div class="transcript-row"><button type="button" class="time-link" data-seek="${s.start_ms}">${icon('play',11)} ${fmt(s.start_ms)}</button><textarea data-transcript="${i}" rows="2" aria-label="${fmt(s.start_ms)} 전사문">${esc(s.text)}</textarea></div>`).join(''):'<div class="chat-empty">'+icon('mic',20)+'<p>위의 <strong>음성 전사</strong>를 누르면 녹음을 이 컴퓨터에서 텍스트로 바꿔요. 음성이 없으면 빈 결과가 나올 수 있어요.</p></div>';}
-function showTab(name){$$('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));$$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==name);}
+function showTab(name){
+ $$('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('on',active);b.setAttribute('aria-selected',String(active));});
+ $$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==name);
+ if(name==='compare')comparison?.show(session,$('#replay-problem').value,reviewTime,$('#replay-code').textContent);
+ else comparison?.hide();
+}
 function seek(ms,fromVideo=false){
  reviewTime=Number(ms);$('#timeline').value=String(ms);$('#replay-clock').textContent=fmt(ms);$('#tl-fill').style.width=(reviewTime/Number($('#timeline').max)*100)+'%';
- const problem=$('#replay-problem').value;let code=session.problems.find(p=>p.id===problem).starter;for(const e of session.events){if(e.ms>ms)break;if(e.pid===problem&&!e.payload.recovered_after_finish&&['code','run','submit'].includes(e.kind)&&e.payload.code!==undefined)code=e.payload.code;}$('#replay-code').textContent=code;
+ const problem=$('#replay-problem').value;
+ const {code,run}=reviewFrame(session,problem,reviewTime);
+ const replayCode=$('#replay-code');
+ if(replayCode.textContent!==code)replayCode.textContent=code;
+ comparison?.show(session,problem,reviewTime,code);
  const transcript=session.transcripts.filter(t=>t.start_ms<=ms&&t.end_ms>=ms);const caption=$('#replay-caption');caption.textContent=transcript.map(t=>t.text).join(' ')||'이 구간에 연결된 발언이 없어요.';caption.classList.toggle('has-speech',!!transcript.length);
- const runs=session.runs.filter(r=>r.pid===problem&&r.ms<=ms);$('#replay-result').innerHTML=runs.length?`<details class="plain"><summary>이 시각 이전의 최근 실행 결과</summary><div class="run-output inline">${renderRun(runs.at(-1).result)}</div></details>`:'';
+ const output=$('#replay-result');
+ if(output.currentRun!==run){
+  output.currentRun=run;
+  output.innerHTML=run?`<details class="plain"><summary>이 시각 이전의 최근 실행 결과</summary><div class="run-output inline">${renderRun(run.result)}</div></details>`:'';
+ }
  if(!fromVideo)playback?.seek(Number(ms));
 }
 function coachBusy(on){$$('.coach-actions button,.reply-actions button').forEach(b=>b.disabled=on);}

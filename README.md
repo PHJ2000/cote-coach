@@ -64,6 +64,14 @@ codex login
 7. **분석 시작** → 코치 질문에 텍스트/음성 답변 → **최종 보고서** 순서로 복기합니다. 음성 답변은 인식 결과를 확인하고 답변 보내기를 누릅니다.
 8. 보고서의 근거 시각을 눌러 확인하고, 다음 연습 추천에 반영합니다.
 
+## 제출 전후 코드 비교하기
+
+1. 완료한 연습의 복기 화면에서 문제를 고르고 **코드 비교**를 엽니다. 같은 문제에서 전체 제출 실패 후 통과했다면 직전 실패와 그 뒤의 첫 통과가 선택됩니다. 이 조합이 없으면 시작과 종료 코드를 비교합니다.
+2. 기준과 비교 목록에서 예제 실행·제출·마감·종료 시점을 바꿀 수 있습니다. 채점 오류나 결과 미확인은 오답으로 처리하지 않습니다. **이전 변경**과 **다음 변경**으로 차이가 있는 구간을 찾습니다. 화면이 좁으면 한 화면에 삭제와 추가를 이어서 표시합니다.
+3. 각 시각 버튼을 누르면 그 위치로 돌아갑니다. 다른 순간을 비교하려면 시간축을 움직이고 **현재 시각으로 설정**을 누릅니다. 문제를 전환해도 선택한 두 시점이 유지됩니다. 계속 보관하려면 **다시 볼 순간**에 별도로 표시하고 복기를 저장하세요.
+
+비교창은 읽기 전용입니다. 연습 기록을 변경하거나 별도로 코드를 전송하지 않습니다. 연습을 닫으면 비교 선택은 사라집니다. 제출 시점의 코드는 실행 요청에 저장된 사본이며, 같은 밀리초에 여러 편집이 있다면 시간축에는 그 시각의 마지막 코드가 보일 수 있습니다. 종료 후 복구된 편집은 시간축의 코드를 덮어쓰지 않습니다.
+
 ## 모드와 채점 규칙
 
 | 기능 | 실전 | 훈련 |
@@ -186,7 +194,7 @@ runtime/                   JDK, Java 언어 서버, 로컬 음성 모델
 
 ```bash
 npm run build
-node --test tests/review.test.mjs
+node --test tests/*.test.mjs
 .venv/bin/python -m unittest discover -s tests -v
 
 # 별도 터미널: 임시 DB + 코치 응답만 모의 처리하는 테스트 서버
@@ -196,6 +204,7 @@ npm run test:browser
 .venv/bin/python tests/ide-startup.py
 node tests/workspace-ux.cjs
 node tests/report-browser.cjs
+node tests/compare-browser.cjs
 node tests/recovery-browser.cjs
 node tests/java-completion-browser.cjs
 node tests/java-editor-matrix.cjs

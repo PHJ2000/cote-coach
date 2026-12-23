@@ -37,7 +37,7 @@ monaco.editor.defineTheme('practice-light',{base:'vs',inherit:true,rules:[{token
  'editorHoverWidget.background':'#ffffff','editorHoverWidget.border':'#d8d3c8','editorHoverWidget.foreground':'#2a2c31',
  'editorWidget.background':'#ffffff','editorWidget.border':'#d8d3c8','editorWidget.foreground':'#2a2c31'
 }});
-const themeName=()=>document.documentElement.dataset.theme==='light'?'practice-light':'practice-dark';
+export const themeName=()=>document.documentElement.dataset.theme==='light'?'practice-light':'practice-dark';
 export function syncEditorTheme(){monaco.editor.setTheme(themeName());}
 let active=null;
 const completionStates=new WeakMap();

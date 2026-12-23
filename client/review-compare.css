@@ -1,0 +1,49 @@
+.compare-intro,
+#compare-status {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.compare-selectors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.version-choice {
+  min-width: 0;
+}
+.version-choice label {
+  display: block;
+  font-size: 13px;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.version-choice select {
+  width: 100%;
+  min-width: 0;
+  margin: 5px 0;
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.version-choice > div,
+.compare-tools,
+.compare-tools > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.compare-tools {
+  justify-content: space-between;
+  margin: 10px 0;
+}
+.compare-diff {
+  height: clamp(300px, 53vh, 580px);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+}
