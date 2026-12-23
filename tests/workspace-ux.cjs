@@ -25,7 +25,9 @@ const assert=require('node:assert/strict');
   // A pending hint must not block typing or leak into another problem.
   await page.locator('[data-problem="pair"]').click();
   await page.locator('#editor').click();await page.keyboard.press('Control+End');await page.keyboard.insertText('\n// 계속 풀이 중');
-  assert.match(await page.locator('#editor .view-lines').textContent(),/계속/);
+  // Monaco can paint the inserted text on the next frame.
+  const typed=page.locator('#editor .view-lines').filter({hasText:/계속\s+풀이\s+중/});
+  await typed.waitFor({state:'visible',timeout:3000});
   releaseHint();await page.getByText('다른 문제의 힌트가 도착했어요. 해당 문제에서 확인할 수 있어요.',{exact:true}).waitFor();
   assert.equal(await page.locator('.inline-coach-feed').getByText(/테스트용 코치 응답/).count(),0);
   await page.locator('[data-problem="brackets"]').click();await page.locator('.inline-coach-feed').getByText(/테스트용 코치 응답/).waitFor();
@@ -43,6 +45,7 @@ const assert=require('node:assert/strict');
   await page.route('**/api/v2/ide',async route=>{const d=route.request().postDataJSON();if(d.op!=='completion')return route.fulfill({json:{diagnostics:[]}});completionSeen();await new Promise(r=>releaseCompletion=r);await route.fulfill({json:{items:[{label:'STALE_SUGGESTION',insertText:'STALE_SUGGESTION',kind:6}]}});});
   await page.locator('#editor').click();await page.keyboard.press('Control+A');await page.keyboard.insertText('class Solution { void test(){ System.');await page.keyboard.press('Control+Space');await completionReady;
   await page.locator('[data-problem="pair"]').click();releaseCompletion();
+  await typed.waitFor({state:'visible',timeout:3000});
   await page.locator('#editor').click();await page.keyboard.press('Control+End');await page.keyboard.press('Enter');
   assert.equal(await page.locator('#editor .view-lines').getByText('STALE_SUGGESTION').count(),0);
   await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);
