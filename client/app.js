@@ -235,7 +235,7 @@ function settings(){
   <section class="card"><div class="card-head"><h2>실행 환경</h2>${tag('LOCAL','pass')}</div><ul class="checklist">${rows.map(([t,d,v])=>`<li class="${v?'ok':'warn'}"><span class="check-icon">${icon(v?'check':'alert',14)}</span><div><strong>${t}</strong><small>${d}</small></div><span class="status ${v?'pass':'wait'}">${v?'준비됨':'확인 필요'}</span></li>`).join('')}</ul></section>
   <section class="card"><div class="card-head"><h2>화면 테마</h2></div><div class="theme-pick">${[['dark','다크','moon'],['light','라이트','sun']].map(([k,t,i])=>`<button type="button" class="theme-opt ${theme()===k?'on':''}" data-set-theme="${k}"><span class="swatch ${k}"><i></i><i></i><i></i></span>${icon(i,15)} ${t}</button>`).join('')}</div><p class="fine">에디터 색상도 함께 바뀌어요. 이 브라우저에만 저장돼요.</p></section>
   <section class="card wide"><div class="card-head"><div><h2>Codex 모델 · 추론 수준</h2><p class="muted">선택한 설정을 임의로 다른 모델로 바꾸지 않아요.</p></div>${btn(`${icon('refresh',14)} 새로고침`,'models','sm')}</div>${modelFields('settings-')}<p class="fine ${modelError?'error-text':''}">${esc(modelError||'기존 ChatGPT 로그인에 연결돼요. 분석 요청마다 Codex 사용량을 소모하며, 별도 API로 자동 전환하지 않아요.')}</p><div class="row-end">${btn('기본값으로 저장','save-model','primary')}</div><details class="plain"><summary>계정이 제공한 사용 한도 정보</summary><pre class="code-block">${esc(JSON.stringify(modelInfo.limits||'확인할 수 없음',null,2))}</pre></details></section>
-  <section class="card wide"><div class="card-head"><h2>기록 보관과 백업</h2></div><p class="muted">원본 영상·녹음·코드·보고서는 자동 삭제하지 않아요. ZIP에는 데이터베이스와 원본 녹화 조각이 들어 있어요.</p><code class="path">${esc(health?.data_dir||'data/lab')}</code><div class="row-gap"><a class="btn" href="/api/v2/backup" download>${icon('download',15)} 전체 기록 백업</a>${btn(`${icon('refresh',14)} 미전송 기록 다시 보내기`,'retry-outbox')}<a class="btn" href="/dist/recovery.html" target="_blank" rel="noopener">미전송 기록 백업</a></div><p class="fine">복원 방법은 README의 ‘데이터와 백업’을 참고하세요.</p></section>
+  <section class="card wide"><div class="card-head"><h2>기록 보관과 백업</h2></div><p class="muted">원본 영상·녹음·코드·보고서는 자동 삭제하지 않아요. ZIP에는 데이터베이스와 원본 녹화 조각이 들어 있어요. 이 탭의 복기 초안은 포함되지 않아요.</p><code class="path">${esc(health?.data_dir||'data/lab')}</code><p class="fine">복원 전 점검은 프로젝트 폴더에서 실행하세요. 서버를 끄고 복원할 때는 README의 안내를 확인하세요.</p><code class="path">.venv/bin/python restore.py cote-lab-backup.zip --inspect</code><div class="row-gap"><a class="btn" href="/api/v2/backup" download>${icon('download',15)} 전체 기록 백업</a>${btn(`${icon('refresh',14)} 미전송 기록 다시 보내기`,'retry-outbox')}<a class="btn" href="/dist/recovery.html" target="_blank" rel="noopener">미전송 기록 백업</a></div><p class="fine">복원 방법은 README의 ‘데이터와 백업’을 참고하세요.</p></section>
  </div>`);
  if(health?.local_only){
   $('#settings-model')?.closest('section')?.remove();
@@ -604,7 +604,7 @@ async function action(name,t){
  if(name==='replay-next')return playback?.next(reviewTime);
  if(name==='refresh-recordings'){await drain();return openReview(session.id);}
  if(name==='review-home'){if(currentJob)throw new Error('진행 중인 작업을 마치거나 중단한 뒤 이동해 주세요.');if(voice)throw new Error('음성 녹음을 먼저 종료하세요.');if ($('#self-review-form')?.dataset.dirty==='true' && !await confirmBox({
-  title:'복기를 저장하지 않고 나갈까요?',body:'작성 중인 직접 복기 내용은 사라집니다.',ok:'저장하지 않고 나가기'
+  title:'복기를 저장하지 않고 나갈까요?',body:'임시 저장한 초안은 이 탭에 남고, 그 밖의 변경은 사라집니다.',ok:'저장하지 않고 나가기'
  }))return;
  session=null;return navigate('home');}
  if(name==='transcribe')return transcribe();

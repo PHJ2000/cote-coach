@@ -2,10 +2,10 @@ import json
 import mimetypes
 import re
 import tempfile
-import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 from . import store as st
+from .backup import make_archive
 from .retries import RetryError
 
 
@@ -52,15 +52,8 @@ def get(h,lab,path):
             sid=path.rsplit('/',1)[-1];result=lab.export_evidence(sid)
         elif path=='/api/v2/backup':
             with tempfile.TemporaryDirectory() as temp:
-                import sqlite3
-                target=Path(temp)/'lab.sqlite3'
                 with st.db() as source:
-                    dest=sqlite3.connect(target);source.backup(dest);dest.close()
-                file=Path(temp)/'cote-lab.zip'
-                with zipfile.ZipFile(file,'w',compression=zipfile.ZIP_STORED) as z:
-                    z.write(target,'lab.sqlite3')
-                    for f in (st.DATA/'sessions').rglob('*'):
-                        if f.is_file() and f.name not in {'joined.webm','joined.tmp','replay.webm','replay-tmp.webm','replay.size'}:z.write(f,str(f.relative_to(st.DATA)))
+                    file=make_archive(st.DATA, source, Path(temp))
                 stream_file(h,file,'application/zip','cote-lab-backup.zip')
             return True
         else:h.send(404,{'error':'경로 없음'});return True

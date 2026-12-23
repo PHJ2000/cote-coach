@@ -1,3 +1,4 @@
+import { bindDraft, draftControls, reflection } from './review-draft.js';
 import { $, esc, fmt, getSaved, save } from './ui.js';
 
 export function localChoice(forced) {
@@ -40,6 +41,7 @@ export function selfReviewPanel(session) {
    <h2>직접 복기</h2>
    <p class="fine">이 메모는 이 컴퓨터에 저장하며 코치에게 전송하지 않아요.</p>
    <form id="self-review-form">
+    ${draftControls}
     ${prompts.map(([key,title,hint])=>`<label class="field"><span>${title}</span>
       <textarea rows="3" maxlength="2000" name="${key}" placeholder="${hint}" ${key==='next_action'?'required':''}>${esc(current[key])}</textarea></label>`).join('')}
     <div class="review-marks">
@@ -95,7 +97,10 @@ function bindMarks(session, form, position, status) {
     draw();changed();list.lastElementChild.querySelector('input').focus();
   };
   draw();
-  return marks;
+  return {marks,replace(items){
+    marks.splice(0,marks.length,...items);
+    draw();
+  }};
 }
 
 export function bindSelfReview(session,api,position) {
@@ -103,21 +108,24 @@ export function bindSelfReview(session,api,position) {
   if(!form)return;
   const status = $('#self-review-status');
   const button = form.querySelector('[type=submit]');
-  const bookmarks=bindMarks(session,form,position,status);
+  const markers=bindMarks(session,form,position,status);
   let revision = session.self_review?.revision || 0;
+  const values=()=>reflection(Object.fromEntries(new FormData(form)),markers.marks);
+  const saved=bindDraft(session,form,markers,()=>revision,values);
   let edit=0;
   form.oninput=()=>{edit++;form.dataset.dirty='true';status.textContent='저장 전';};
   form.onsubmit=async event=>{
     event.preventDefault();
     if(button.disabled)return;
-    const fields=Object.fromEntries(new FormData(form));
+    const fields=values(), base=revision;
     const before = edit;
     button.disabled=true;
     status.textContent='저장 중…';
     try {
-      const value=await api('/api/v2/self-review',{sid:session.id,...fields,revision,bookmarks});
+      const value=await api('/api/v2/self-review',{sid:session.id,...fields,revision:base});
       revision=value.revision;
       session.self_review=value;
+      saved(fields,base);
       if(edit===before)delete form.dataset.dirty;
       status.textContent=edit===before?'복기를 저장했어요.':'저장 이후 변경 사항이 있어요.';
     }catch(error){

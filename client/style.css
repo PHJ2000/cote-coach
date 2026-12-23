@@ -745,3 +745,9 @@ strong.pass{color:var(--pass)}strong.fail{color:var(--fail)}
 .review-mark{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-top:12px}
 .review-mark span{font-size:13px;overflow-wrap:anywhere}
 .review-mark input{grid-column:1/-1;min-width:0;width:100%}
+.draft-box{padding:12px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface-2);min-width:0}
+.draft-box .row-gap{display:flex;gap:6px;flex-wrap:wrap}
+.draft-box .fine{margin:8px 0 0;line-height:1.55}
+.draft-box details{margin-top:8px;font-size:13px}
+.draft-box summary{cursor:pointer;font-weight:600}
+.draft-box pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:17em;overflow:auto;line-height:1.6;font-family:inherit}

@@ -1,51 +1,99 @@
-"""Restore a local lab backup. Stop the app before running this command."""
+"""Inspect a coding lab ZIP or restore it after stopping the local server."""
 import argparse
-import json
-import re
-import shutil
-import sqlite3
+import os
 import tempfile
 import time
-import zipfile
 from pathlib import Path
 
-def restore(archive,destination,replace=False):
-    destination=destination.resolve()
-    if destination.exists() and any(destination.iterdir()) and not replace:raise ValueError('대상 폴더가 비어 있지 않습니다. --replace는 기존 폴더를 백업 이름으로 옮긴 뒤 복원합니다. 먼저 서버를 종료하세요.')
-    with tempfile.TemporaryDirectory(prefix='cote-restore-',dir=destination.parent) as temp:
-        stage=Path(temp)/'data';stage.mkdir()
-        with zipfile.ZipFile(archive) as z:
-            if sum(i.file_size for i in z.infolist())>30_000_000_000:raise ValueError('30GB를 초과하는 백업입니다.')
-            for item in z.infolist():
-                target=(stage/item.filename).resolve()
-                if not target.is_relative_to(stage) or (item.external_attr>>16)&0o170000==0o120000:raise ValueError('백업에 잘못된 경로가 있습니다.')
-                if item.filename!='lab.sqlite3' and not item.filename.startswith('sessions/'):raise ValueError('알 수 없는 백업 파일입니다.')
-                if item.is_dir():target.mkdir(parents=True,exist_ok=True);continue
-                target.parent.mkdir(parents=True,exist_ok=True)
-                with z.open(item) as src,target.open('wb') as dst:shutil.copyfileobj(src,dst)
-        con=sqlite3.connect(stage/'lab.sqlite3')
-        try:
-            if con.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('백업 DB 무결성 검사 실패')
-            for sid,state in con.execute('SELECT id,state FROM sessions'):
-                if not re.fullmatch('[a-f0-9]{32}',sid):raise ValueError('잘못된 세션 ID')
-                s=json.loads(state)
-                if s['id']!=sid:raise ValueError('세션 ID 불일치')
-                for frame in s.get('frames',[]):
-                    if not (stage/frame['path']).resolve().is_relative_to(stage):raise ValueError('잘못된 이미지 경로')
-            for sid,kind,segment in con.execute('SELECT sid,kind,segment FROM media'):
-                if not re.fullmatch('[a-f0-9]{32}',sid) or kind not in {'screen','voice'} or not re.fullmatch('[a-f0-9]{32}',segment):raise ValueError('미디어 경로 오류')
-        finally:con.close()
-        backup=None
-        if destination.exists():
-            backup=destination.with_name(destination.name+'.before-restore-'+str(time.time_ns()));destination.rename(backup)
-        shutil.move(str(stage),str(destination))
-        return backup
+from coach.backup import inspect_archive, read_archive
 
-if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('archive',type=Path);p.add_argument('--destination',type=Path,default=Path(__file__).resolve().parent/'data/lab');p.add_argument('--replace',action='store_true');args=p.parse_args()
-    args.destination.parent.mkdir(parents=True,exist_ok=True)
+
+def _check_destination(destination, replace):
+    if destination.is_symlink() or not destination.name:
+        raise ValueError('복원 대상은 일반 폴더여야 합니다.')
+    if not destination.exists():
+        return
+    if not destination.is_dir():
+        raise ValueError('복원할 폴더 경로를 확인하세요.')
+    if any(destination.iterdir()):
+        if not replace:
+            raise ValueError('대상 폴더가 비어 있지 않습니다. 서버를 종료한 뒤 --replace를 사용하세요.')
+        database = destination / 'lab.sqlite3'
+        if not database.is_file() or database.is_symlink():
+            raise ValueError('기존 연습 기록 폴더만 교체할 수 있습니다. 별도 폴더를 지정하세요.')
+
+
+def _install(stage, destination):
+    """Keep all moves on one filesystem and preserve the original on failure."""
+    backup = None
+    if destination.exists():
+        backup = destination.with_name(destination.name + '.before-restore-' + str(time.time_ns()))
+        if os.path.lexists(backup):
+            raise FileExistsError('이전 기록을 보관할 이름이 이미 사용 중입니다.')
+        destination.rename(backup)
     try:
-        backup=restore(args.archive,args.destination,args.replace)
-        print('복원 완료:',args.destination)
-        if backup:print('기존 기록 보관:',backup)
-    except Exception as exc:p.exit(1,str(exc)+'\n')
+        stage.rename(destination)
+    except BaseException:
+        if backup is not None:
+            try:
+                if os.path.lexists(destination):
+                    raise FileExistsError('복원 도중 다른 폴더가 생겼습니다.')
+                backup.rename(destination)
+            except OSError as exc:
+                raise RuntimeError(f'폴더 복구를 중단했습니다. 원래 기록을 보관한 위치는 {backup} 입니다.') from exc
+        raise
+    return backup
+
+
+def _restore(archive, destination, replace=False):
+    destination = Path(destination).absolute()
+    _check_destination(destination, replace)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='cote-restore-', dir=destination.parent) as temp:
+        stage = Path(temp) / 'data'
+        stage.mkdir(mode=0o700)
+        report = read_archive(archive, stage, extract=True)
+        _check_destination(destination, replace)
+        if report.missing_parts or report.wrong_sizes:
+            raise ValueError('녹화 조각이 없거나 크기가 다릅니다. --inspect로 확인하세요.')
+        if report.missing_attachments and destination.exists() and any(destination.iterdir()):
+            raise ValueError('첨부 자료가 누락되어 기존 기록을 교체하지 않았습니다. 빈 폴더로 복원하세요.')
+        return _install(stage, destination), report
+
+
+def restore(archive, destination, replace=False):
+    """Keep the original Python entry point and backup-path return value."""
+    backup, _ = _restore(archive, destination, replace)
+    return backup
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archive', type=Path)
+    parser.add_argument('--destination', type=Path, help='복원할 폴더, 기본값은 data/lab')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--replace', action='store_true', help='서버를 종료한 뒤 기존 연습 폴더를 보관하고 교체')
+    mode.add_argument('--inspect', action='store_true', help='기록 폴더를 변경하지 않고 백업을 점검')
+    args = parser.parse_args()
+    if args.inspect and args.destination is not None:
+        parser.error('--inspect는 --destination과 함께 사용할 수 없습니다.')
+    try:
+        if args.inspect:
+            report = inspect_archive(args.archive)
+            print(report.summary())
+            if not report.complete:
+                parser.exit(2, '백업에 누락되거나 크기가 맞지 않는 자료가 있습니다.\n')
+            print('백업 점검 완료. 연습 기록 폴더를 변경하지 않았습니다.')
+            return
+        destination = args.destination or Path(__file__).resolve().parent / 'data/lab'
+        backup, report = _restore(args.archive, destination, args.replace)
+        print(report.summary())
+        print('복원 완료', destination)
+        if backup:
+            print('기존 기록 보관', backup)
+    except Exception as exc:
+        parser.exit(1, str(exc) + '\n')
+
+
+if __name__ == '__main__':
+    main()
