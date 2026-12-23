@@ -43,9 +43,9 @@ let active=null;
 const completionStates=new WeakMap();
 function snapshot(model,token){
  const owner=active,version=model.getVersionId(),pid=owner?.pid;
- return {owner,pid,model,version,token,code:model.getValue(),valid:()=>!token?.isCancellationRequested&&active===owner&&!model.isDisposed()&&owner?.pid===pid&&model===owner?.editor.getModel()&&model.getVersionId()===version};
+ return {owner,pid,token,code:model.getValue(),valid:()=>!token?.isCancellationRequested&&active===owner&&!model.isDisposed()&&owner?.pid===pid&&model===owner?.editor.getModel()&&model.getVersionId()===version};
 }
-async function request(op,model,position,state,extra={}){
+async function request(op,position,state,extra={}){
  const owner=state.owner;if(!state.valid()||!owner?.training)return null;
  const controller=new AbortController();owner.requests.add(controller);
  const subscription=state.token?.onCancellationRequested(()=>controller.abort());
@@ -81,7 +81,7 @@ monaco.languages.registerCompletionItemProvider('java',{
     const templates=owner.training?memberTemplates(before,word.word):[];
     const lspContext={triggerKind:context.triggerKind===monaco.languages.CompletionTriggerKind.TriggerCharacter?2:context.triggerKind===monaco.languages.CompletionTriggerKind.TriggerForIncompleteCompletions?3:1};
     if(lspContext.triggerKind===2)lspContext.triggerCharacter=context.triggerCharacter;
-    const result=normalizeCompletionList(await request('completion',model,pos,state,{context:lspContext}));
+    const result=normalizeCompletionList(await request('completion',pos,state,{context:lspContext}));
     if(state.valid())return {incomplete:!!result.isIncomplete,suggestions:result.items.map(x=>suggestion(x,state,pos,word,memberBoundary(before))).concat(templates.filter(x=>!result.items.some(i=>i.label===x.label)).map(x=>({...x,kind:monaco.languages.CompletionItemKind.Snippet,label:{label:x.label,description:x.detail},sortText:'1'+x.label,filterText:x.label,insertTextRules:monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,range:new monaco.Range(pos.lineNumber,word.startColumn,pos.lineNumber,word.endColumn)})))};
     pos=owner.editor.getPosition();context={triggerKind:monaco.languages.CompletionTriggerKind.Invoke};
    }
@@ -92,7 +92,7 @@ monaco.languages.registerCompletionItemProvider('java',{
   const entry=completionStates.get(item);if(!entry?.item._resolve_id||!entry.state.valid()||token.isCancellationRequested)return item;
   const state={...entry.state,token};
   try{
-   const resolved=await request('resolve',state.model,null,state,{resolve_id:entry.item._resolve_id});
+   const resolved=await request('resolve',null,state,{resolve_id:entry.item._resolve_id});
    if(!resolved||!state.valid()||token.isCancellationRequested)return item;
    // Primary insertion and imports are eager; resolving never rewrites an accepted completion.
    return {...item,documentation:markdown(resolved.documentation)||item.documentation,detail:resolved.detail||item.detail};
@@ -103,14 +103,14 @@ monaco.languages.registerSignatureHelpProvider('java',{
  signatureHelpTriggerCharacters:['(',','],signatureHelpRetriggerCharacters:[',',')'],
  async provideSignatureHelp(model,pos,token){
   const state=snapshot(model,token);
-  try{const r=await request('signature',model,pos,state);if(!r||!state.valid())return null;
+  try{const r=await request('signature',pos,state);if(!r||!state.valid())return null;
    return {value:{...r,activeSignature:r.activeSignature??0,activeParameter:r.activeParameter??0,signatures:(r.signatures||[]).map(s=>({...s,documentation:markdown(s.documentation),parameters:(s.parameters||[]).map(p=>({...p,documentation:markdown(p.documentation)}))}))},dispose(){}};
   }catch{return null;}
  }
 });
 monaco.languages.registerHoverProvider('java',{
  async provideHover(model,pos,token){const state=snapshot(model,token);try{
-  const r=await request('hover',model,pos,state);if(!r||!state.valid())return null;
+  const r=await request('hover',pos,state);if(!r||!state.valid())return null;
   const contents=(Array.isArray(r.contents)?r.contents:[r.contents]).filter(Boolean).map(c=>c.language?{value:'```'+c.language+'\n'+c.value+'\n```',isTrusted:false}:markdown(c));
   return {range:textRange(r.range),contents};
  }catch{return null;}}
@@ -131,7 +131,7 @@ export function createEditor(el,{sid,pid,code,training,api,onChange,onCursor,err
  editor.onDidChangeModelContent(e=>{
   if(changing)return;onChange(editor.getValue(),e.changes.map(c=>({offset:c.rangeOffset,length:c.rangeLength,text:c.text})));clearTimeout(diagTimer);
   monaco.editor.setModelMarkers(editor.getModel(),'java',[]);
-  if(training)diagTimer=setTimeout(async()=>{const model=editor.getModel();if(!model)return;const state=snapshot(model);try{const r=await request('diagnostics',model,null,state);if(!state.valid())return;monaco.editor.setModelMarkers(model,'java',(r?.diagnostics||[]).map(d=>({startLineNumber:d.range.start.line+1,startColumn:d.range.start.character+1,endLineNumber:d.range.end.line+1,endColumn:d.range.end.character+1,message:d.message,severity:d.severity===1?monaco.MarkerSeverity.Error:monaco.MarkerSeverity.Warning})));}catch(err){if(state.valid())owner.error(err.message);}},1300);
+  if(training)diagTimer=setTimeout(async()=>{const model=editor.getModel();if(!model)return;const state=snapshot(model);try{const r=await request('diagnostics',null,state);if(!state.valid())return;monaco.editor.setModelMarkers(model,'java',(r?.diagnostics||[]).map(d=>({startLineNumber:d.range.start.line+1,startColumn:d.range.start.character+1,endLineNumber:d.range.end.line+1,endColumn:d.range.end.character+1,message:d.message,severity:d.severity===1?monaco.MarkerSeverity.Error:monaco.MarkerSeverity.Warning})));}catch(err){if(state.valid())owner.error(err.message);}},1300);
  });
  let lastCursor=0;editor.onDidChangeCursorPosition(e=>{if(Date.now()-lastCursor>1500){lastCursor=Date.now();onCursor?.(e.position);}});
  return {editor,value:()=>editor.getValue(),set(pid,code){

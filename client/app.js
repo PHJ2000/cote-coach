@@ -10,7 +10,7 @@ import {createRetryApi,createRetryListController,renderRetryList,renderRetryRegi
 import {$,$$,esc,fmt,date,day,getSaved,save,icon,btn,tag,level,empty,toast,confirmBox,theme,setTheme} from './ui.js';
 
 let workspaceCoach=null,playback=null,captureTask=null,captureGeneration=0,finishing=false,stopTask=null;
-let dashboard,health,modelInfo={models:[]},route='home',session=null,pid='',editor=null,recorder=null,voice=null,clock=null,serverOffset=0,eventQueue=Promise.resolve(),currentJob=null,viewGeneration=0,reviewTime=0,modelError='',deadlineHandled=false,poll=null,perfStart=0,elapsedBase=0;
+let dashboard,health,modelInfo={models:[]},route='home',session=null,pid='',editor=null,recorder=null,voice=null,clock=null,eventQueue=Promise.resolve(),currentJob=null,viewGeneration=0,reviewTime=0,modelError='',deadlineHandled=false,poll=null,perfStart=0,elapsedBase=0;
 let library={query:'',level:'all',tag:''},historyFilter='all';
 let retryApi=null,retryHomeController=null,retryCards=null,retrySetupCard=null,retryBindings=[],navigationGeneration=0;
 function retriesApi(){return retryApi??=createRetryApi();}
@@ -272,7 +272,7 @@ function updateSetupSummary(){
  el.innerHTML=`${modeLabel(radio('mode'))} · ${Number($('#duration').value)||0}분 · ${n}문제 · ${resourceLabel[radio('resources')]}`;
  $$('[data-minutes]').forEach(b=>b.classList.toggle('on',b.dataset.minutes===$('#duration').value));
 }
-async function start(){const target=$('[data-action="start"]');const ids=$$('[name="problem"]:checked').map(x=>x.value);if(!ids.length)throw new Error('문제를 선택하세요.');if(radio('kind')==='single'&&ids.length!==1)throw new Error('한 문제 연습은 하나만 선택하세요.');if(ids.length>5)throw new Error('모의 코테는 최대 5문제까지 선택할 수 있어요.');if(!health?.java)throw new Error('Docker Java 실행 환경을 먼저 준비해 주세요.');const d={problem_ids:ids,kind:radio('kind'),mode:radio('mode'),resources:radio('resources'),duration:Number($('#duration').value),...selectedModel('setup-'),...sessionPrivacy()};save('lab-setup',{mode:d.mode,duration:d.duration,resources:d.resources});target.disabled=true;const originalLabel=target.innerHTML;let capture;try{if(!d.local_only)capture=await prepareCapture();target.textContent=d.mode==='training'?'Java 편집기 준비 중…':'연습 시작 중…';session=await api('/api/v2/start',d);serverOffset=session.now-Date.now();$('#modal').close();openWorkspace(session,capture);if(session.ide_warning)toast('Java 편집 지원 준비: '+session.ide_warning);}catch(e){capture?.stream.getTracks().forEach(t=>t.stop());throw e;}finally{target.disabled=false;target.innerHTML=originalLabel;}}
+async function start(){const target=$('[data-action="start"]');const ids=$$('[name="problem"]:checked').map(x=>x.value);if(!ids.length)throw new Error('문제를 선택하세요.');if(radio('kind')==='single'&&ids.length!==1)throw new Error('한 문제 연습은 하나만 선택하세요.');if(ids.length>5)throw new Error('모의 코테는 최대 5문제까지 선택할 수 있어요.');if(!health?.java)throw new Error('Docker Java 실행 환경을 먼저 준비해 주세요.');const d={problem_ids:ids,kind:radio('kind'),mode:radio('mode'),resources:radio('resources'),duration:Number($('#duration').value),...selectedModel('setup-'),...sessionPrivacy()};save('lab-setup',{mode:d.mode,duration:d.duration,resources:d.resources});target.disabled=true;const originalLabel=target.innerHTML;let capture;try{if(!d.local_only)capture=await prepareCapture();target.textContent=d.mode==='training'?'Java 편집기 준비 중…':'연습 시작 중…';session=await api('/api/v2/start',d);$('#modal').close();openWorkspace(session,capture);if(session.ide_warning)toast('Java 편집 지원 준비: '+session.ide_warning);}catch(e){capture?.stream.getTracks().forEach(t=>t.stop());throw e;}finally{target.disabled=false;target.innerHTML=originalLabel;}}
 
 /* ───────────── Workspace ───────────── */
 function elapsed(){return Math.max(0,elapsedBase+performance.now()-perfStart);}
@@ -323,7 +323,7 @@ const layout=()=>getSaved('lab-layout',{left:380,right:330,out:34,hideLeft:false
 function applyLayout(){const l=layout(),ws=$('.ws');if(!ws)return;ws.style.setProperty('--left',l.left+'px');ws.style.setProperty('--right',l.right+'px');ws.style.setProperty('--out',l.out+'%');ws.classList.toggle('hide-left',!!l.hideLeft);ws.classList.toggle('hide-right',!!l.hideRight);}
 function openWorkspace(s,capture){
  if(s.local_only&&capture){capture.stream.getTracks().forEach(t=>t.stop());capture=null;}
- cleanup();finishing=false;stopTask=null;session=s;route='workspace';pid=s.problems[0].id;serverOffset=s.now-Date.now();perfStart=performance.now();elapsedBase=s.now-s.started;deadlineHandled=!!s.deadline_codes;document.body.classList.add('in-workspace');
+ cleanup();finishing=false;stopTask=null;session=s;route='workspace';pid=s.problems[0].id;perfStart=performance.now();elapsedBase=s.now-s.started;deadlineHandled=!!s.deadline_codes;document.body.classList.add('in-workspace');
  const training=s.mode==='training',assist=training&&health?.ide!==false;
  $('#app').innerHTML=`<div class="ws" data-pane="code">
  <header class="ws-top">
@@ -478,14 +478,14 @@ async function openReview(id,intent=navigationGeneration){
  cleanup();const generation=navigationGeneration;let s;
  try{s=await api('/api/v2/session/'+id);}catch(error){if(generation===navigationGeneration)throw error;return;}
  if(generation!==navigationGeneration)return;
- session=s;route='review';serverOffset=session.now-Date.now();save('lab-active',null);document.body.classList.add('in-review');
+ session=s;route='review';save('lab-active',null);document.body.classList.add('in-review');
  const end=reviewEnd(session);pid=session.problems[0].id;reviewTime=0;const hints=session.messages.filter(m=>m.kind==='hint');const hasVideo=session.media.some(m=>m.kind==='screen'&&m.playable);
  $('#app').innerHTML=`<div class="review ${s.local_only?'local-review':''}">
  <header class="rv-top"><button type="button" class="btn ghost sm" data-action="review-home">${icon('left',14)} 대시보드</button><div class="rv-title"><h1>${esc(session.title)}</h1><div class="rv-meta"><span class="mode-chip ${session.mode}">${modeLabel(session.mode)}</span><span>${date(session.started)}</span><span>${session.duration}분</span><span>${resourceLabel[session.resources]}</span></div></div><div class="rv-actions">${btn(`${icon('mic',14)} 음성 전사`,'transcribe','sm')}${btn(`${icon('download',14)} 기록 JSON`,'export-evidence','sm ghost')}<button type="button" class="icon-btn" data-action="theme" aria-label="테마 전환">${icon(theme()==='light'?'moon':'sun',17)}</button></div></header>
  <div class="rv-body">
   <div class="rv-main">
    <section class="metrics" aria-label="풀이 과정에서 확인한 사실">${metricsHtml(session)}</section>
-   <div id="retry-registrations">${session.problems.map((p,index)=>`<div id="retry-registration-${index}"></div>`).join('')}</div>
+   <div id="retry-registrations">${session.problems.map((_,index)=>`<div id="retry-registration-${index}"></div>`).join('')}</div>
    ${session.retry?'<div id="retry-comparison"></div>':''}
    <section class="card player"><div class="video-box" id="video-box">${s.local_only?'로컬 연습 · 시간축에서 코드와 실행 결과를 확인하세요.':hasVideo?'<video id="replay-video" controls preload="metadata"></video><div id="replay-gap" class="replay-gap" hidden></div>':empty('저장된 녹화가 없어요','브라우저의 미전송 기록을 복구하거나 코드 이력으로 복기할 수 있어요.')}</div>
     <div class="timeline"><div class="tl-head"><span id="replay-clock" class="tl-clock">00:00</span><span class="tl-end">/ ${fmt(end)}</span><div class="tl-legend"><span><i class="run"></i>실행</span><span><i class="submit"></i>제출</span><span><i class="pass"></i>통과</span><span><i class="fail"></i>실패</span><span><i class="hint"></i>힌트</span><span><i class="note"></i>메모</span><span><i class="speech"></i>발언</span></div></div>
