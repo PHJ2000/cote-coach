@@ -2,11 +2,28 @@ import json
 import mimetypes
 import re
 import tempfile
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 from . import store as st
 from .backup import make_archive
 from .retries import RetryError
+
+
+_DISCONNECTED = (BrokenPipeError, ConnectionResetError)
+
+
+@contextmanager
+def _api_response(handler):
+    """이미 취소한 요청은 정상 응답과 오류 응답 모두 다시 쓰지 않는다."""
+    try:
+        yield
+    except _DISCONNECTED:
+        pass
+    except Exception as exc:
+        body = exc.as_dict() if isinstance(exc, RetryError) else {"error": str(exc)[:1200]}
+        with suppress(*_DISCONNECTED):
+            handler.send(400, body)
 
 
 def stream_file(h,file,mime,download=None):
@@ -21,23 +38,27 @@ def stream_file(h,file,mime,download=None):
     if status==206:h.send_header('Content-Range',f'bytes {start}-{end}/{total}')
     if download:h.send_header('Content-Disposition',f'attachment; filename="{download}"')
     h.end_headers()
-    try:
-        with file.open('rb') as f:
-            f.seek(start);remaining=end-start+1
-            while remaining>0:
-                chunk=f.read(min(262144,remaining))
-                if not chunk:break
-                h.wfile.write(chunk);remaining-=len(chunk)
-    except (BrokenPipeError,ConnectionResetError):pass
+    with file.open('rb') as f:
+        f.seek(start);remaining=end-start+1
+        while remaining>0:
+            chunk=f.read(min(262144,remaining))
+            if not chunk:break
+            h.wfile.write(chunk);remaining-=len(chunk)
 
 
 def get(h,lab,path):
     if path.startswith('/dist/'):
-        file=(st.ROOT/'static'/path.lstrip('/')).resolve();root=(st.ROOT/'static/dist').resolve()
-        if not file.is_relative_to(root) or not file.is_file():h.send(404,{'error':'파일 없음'});return True
-        mime=mimetypes.guess_type(file.name)[0] or 'application/octet-stream';stream_file(h,file,mime);return True
+        file = (st.ROOT / 'static' / path.lstrip('/')).resolve()
+        root = (st.ROOT / 'static/dist').resolve()
+        with suppress(*_DISCONNECTED):
+            if not file.is_relative_to(root) or not file.is_file():
+                h.send(404, {'error': '파일 없음'})
+            else:
+                mime = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+                stream_file(h, file, mime)
+        return True
     if not path.startswith('/api/v2/'):return False
-    try:
+    with _api_response(h):
         if path=='/api/v2/retries':result=lab.retry_list()
         elif re.fullmatch(r'/api/v2/retry-comparison/[^/]+',path):result=lab.retry_comparison(path.rsplit('/',1)[-1])
         elif path=='/api/v2/dashboard':result=lab.dashboard()
@@ -58,15 +79,12 @@ def get(h,lab,path):
             return True
         else:h.send(404,{'error':'경로 없음'});return True
         h.send(200,result)
-    except (BrokenPipeError,ConnectionResetError):pass # The editor cancels superseded requests.
-    except RetryError as exc:h.send(400,exc.as_dict())
-    except Exception as exc:h.send(400,{'error':str(exc)[:1200]})
     return True
 
 
 def post(h,lab,path):
     if not path.startswith('/api/v2/'):return False
-    try:
+    with _api_response(h):
         size=int(h.headers.get('Content-Length','0'))
         if not 0<size<=8_000_000:raise ValueError('요청 크기는 8MB 이하여야 합니다.')
         if path=='/api/v2/upload':
@@ -113,7 +131,4 @@ def post(h,lab,path):
                 result=lab.ide.request('s'+s['id']+'_'+pid,code,d['op'],max(0,int(d.get('line',0))),max(0,int(d.get('character',0))),context=context,resolve_id=d.get('resolve_id'))
             else:raise ValueError('경로 없음')
         h.send(200,result)
-    except (BrokenPipeError,ConnectionResetError):pass
-    except RetryError as exc:h.send(400,exc.as_dict())
-    except Exception as exc:h.send(400,{'error':str(exc)[:1200]})
     return True
