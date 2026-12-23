@@ -1,5 +1,4 @@
 import threading
-from pathlib import Path
 
 class Speech:
     def __init__(self,root):self.root=root;self.model=None;self.lock=threading.Lock()

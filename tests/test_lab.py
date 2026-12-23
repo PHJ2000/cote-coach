@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -311,6 +312,31 @@ class HarnessUnitTest(unittest.TestCase):
   self.assertEqual(len(perf),8);self.assertTrue(all(t['time_limit_ms']==PERF_LIMIT_MS and not t['public'] for t in perf))
   self.assertTrue(all(expand_test(t)[0][0].__len__()==100000 for t in perf)) # Every case is at the documented maximum n.
   self.assertLess(PERF_BUDGET_MS,len(perf)*PERF_LIMIT_MS) # The shared budget is the binding limit.
+ @unittest.skipIf(os.name == "nt", "POSIX source mount permissions")
+ def test_private_umask_keeps_source_readable_only_inside_the_mount(self):
+  def inspect(command, **kwargs):
+   mount = command[command.index("-v") + 1]
+   self.assertTrue(mount.endswith(":/src:ro"))
+   folder = Path(mount.removesuffix(":/src:ro"))
+   self.assertEqual(folder.parent.stat().st_mode & 0o077, 0)
+   self.assertEqual(folder.stat().st_mode & 0o007, 5)
+   self.assertEqual({file.name for file in folder.iterdir()}, {"Solution.java", "CoachHarness.java"})
+   for file in folder.iterdir():
+    self.assertEqual(file.stat().st_mode & 0o777, 0o444)
+   raise FileNotFoundError("probe completed")
+  previous = os.umask(0o077)
+  try:
+   with patch("coach.java.subprocess.Popen", side_effect=inspect) as docker:
+    run_java(LINEAR_PAIR, PAIR)
+    docker.assert_called_once()
+  finally:
+   os.umask(previous)
+ def test_source_preparation_failure_is_a_grader_error(self):
+  with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+   result = run_java(LINEAR_PAIR, PAIR)
+  self.assertEqual(result["status"], "error")
+  self.assertTrue(result["grader_error"])
+  self.assertFalse(result["compile_error"])
  def test_docker_failure_is_grader_error_not_wrong_answer(self):
   with patch('coach.java.subprocess.Popen',side_effect=FileNotFoundError('docker')):
    r=run_java(LINEAR_PAIR,PAIR,True)

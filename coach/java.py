@@ -121,10 +121,21 @@ def run_java(code,problem,submit=False):
     except Exception as exc:
         return outcome(tests,unrun(tests,'채점기 오류'),submit,start,grader='채점 데이터 준비 실패: '+str(exc)[:300])
     with RUN_LOCK, tempfile.TemporaryDirectory(prefix='cote-java-') as temp:
-        folder=Path(temp);folder.chmod(0o755)
-        (folder/'Solution.java').write_text(code);(folder/'CoachHarness.java').write_text(harness_source(problem))
+        # The host parent stays private (0700). Only its source subdirectory
+        # is mounted read-only for the sandbox UID, including under umask 077.
+        folder = Path(temp) / 'src'
+        try:
+            folder.mkdir()
+            folder.chmod(0o755)
+            for filename, content in [('Solution.java', code), ('CoachHarness.java', harness_source(problem))]:
+                source = folder / filename
+                source.write_text(content, encoding='utf-8')
+                source.chmod(0o444)
+        except OSError:
+            return outcome(tests, unrun(tests, '채점기 오류'), submit, start,
+                           grader='채점기 소스 파일을 준비하지 못했습니다.')
         name='cote-run-'+uuid.uuid4().hex[:12]
-        command=['docker','run','--rm','-i','--name',name,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--pids-limit','96','--memory','512m','--cpus','1','--user','65534:65534','--tmpfs','/work:rw,exec,nosuid,size=32m,mode=1777','--tmpfs','/tmp:rw,noexec,nosuid,size=16m','-v',temp+':/src:ro','-w','/work',IMAGE,'sh','-c','javac -encoding UTF-8 -d /work /src/Solution.java /src/CoachHarness.java && java -Xmx192m -Xss512k -XX:ActiveProcessorCount=1 -cp /work CoachHarness']
+        command=['docker','run','--rm','-i','--name',name,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--pids-limit','96','--memory','512m','--cpus','1','--user','65534:65534','--tmpfs','/work:rw,exec,nosuid,size=32m,mode=1777','--tmpfs','/tmp:rw,noexec,nosuid,size=16m','-v',str(folder)+':/src:ro','-w','/work',IMAGE,'sh','-c','test -r /src/Solution.java && test -r /src/CoachHarness.java || exit 2; javac -encoding UTF-8 -d /work /src/Solution.java /src/CoachHarness.java && java -Xmx192m -Xss512k -XX:ActiveProcessorCount=1 -cp /work CoachHarness']
         try:proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         except OSError as exc:
             return outcome(tests,unrun(tests,'채점기 오류'),submit,start,grader='채점기 실행 실패: Docker를 시작하지 못했습니다 ('+str(exc)[:200]+')')

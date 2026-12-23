@@ -3,14 +3,12 @@ import contextlib
 import hashlib
 import importlib.util
 import json
-import os
 import re
 import shutil
 import subprocess
 import threading
 import uuid
 from functools import wraps
-from pathlib import Path
 from . import store as st
 from . import retries
 from .events import code_version, save_batch
@@ -34,8 +32,12 @@ class Lab:
     def __init__(self, *, local_only=False):
         self.local_only=local_only
         st.init();self.codex=CodexCoach(st.DATA);self.speech=Speech(st.ROOT);self.ide=JavaIDE(st.ROOT,st.DATA)
-        self.jobs={};self.jobs_lock=threading.Lock();self.timers={};self.deadline_lock=threading.Lock();self.media_lock=threading.Lock()
-        # Acquisition order: lifecycle RLock -> deadline_lock -> SQLite.
+        self.jobs = {}
+        self.timers = {}
+        self.closed = False
+        self.media_lock = threading.Lock()
+        # One lifecycle lock covers deadlines, retries and job ownership.
+        # Acquire it before opening a SQLite transaction, never during a join.
         # IDE preparation and Java execution never run under these locks.
         self.retry_lock=threading.RLock();self.retry_reconcile_errors=[]
         self.transcription_lock=threading.Lock()
@@ -138,7 +140,7 @@ class Lab:
                 result=retries.link_started_session(con,item_id,candidate)
         stored=result['session'];sid=stored['id']
         with self.retry_lock:
-            if stored['status']=='active' and sid not in self.timers:self.schedule(stored)
+            if stored['status']=='active':self.schedule(stored)
             result['session']=self.view(sid)
         if warning and result['created']:result['ide_warning']=warning
         return result
@@ -191,22 +193,31 @@ class Lab:
             except retries.RetryError:return {'state':'unavailable','current_sid':sid,'computed_at':now,'current':current,'code':'SOURCE_UNAVAILABLE'}
             delta=round(current['minutes']-previous['minutes'],1) if current['minutes'] is not None and previous['minutes'] is not None else None
             return {'state':'ready','plan_id':plan['id'],'item_id':item['id'],'source_sid':plan['source_sid'],'current_sid':sid,'pid':plan['pid'],'reason':plan['reason'],'computed_at':now,'source':previous,'current':current,'delta_minutes':delta,'time_basis':'문제 선택 구간의 경과 시간(탭을 닫은 시간 포함)','conditions_differ':any(previous[k]!=current[k] for k in ('mode','duration','resources','hints')),'limitations':['복구 중이면 늦은 기록으로 비교값이 갱신될 수 있음','시간 감소만으로 실력 상승을 판단할 수 없음']}
-    def schedule(self,s):
-        if s.get('deadline_codes') is not None:return
-        timer=threading.Timer(max(0,(s['deadline']-st.now())/1000),self.expire,args=(s['id'],));timer.daemon=True;timer.start();self.timers[s['id']]=timer
     @retry_lifecycle
-    def expire(self,sid):
-        with self.deadline_lock:
-            s=st.session(sid)
-            if s['status']!='active' or s.get('deadline_codes') is not None:return
-            if st.now()<s['deadline']:return
-            def freeze(s):
-                s['deadline_codes']=copy.deepcopy(s['codes'])
-                if s['mode']=='exam':s['status']='completed';s['ended']=s['deadline']
-            s=st.mutate(sid,freeze);st.event(sid,'deadline',{'mode':s['mode']},ms=s['duration']*60000)
-            if s['mode']=='exam':
-                for p in s['problems']:self.run(sid,p['id'],True,forced=True)
-                with st.db(True) as con:self.reconcile_session(con,sid)
+    def schedule(self, s):
+        sid = s['id']
+        if self.closed or sid in self.timers or s.get('deadline_codes') is not None:
+            return
+        timer = threading.Timer(max(0, (s['deadline'] - st.now()) / 1000), self.expire, args=(sid,))
+        timer.daemon = True
+        timer.start()
+        self.timers[sid] = timer
+
+    @retry_lifecycle
+    def expire(self, sid):
+        if self.closed:
+            return
+        s=st.session(sid)
+        if s['status']!='active' or s.get('deadline_codes') is not None:return
+        if st.now()<s['deadline']:return
+        def freeze(s):
+            s['deadline_codes']=copy.deepcopy(s['codes'])
+            if s['mode']=='exam':s['status']='completed';s['ended']=s['deadline']
+        s=st.mutate(sid,freeze);st.event(sid,'deadline',{'mode':s['mode']},ms=s['duration']*60000)
+        if s['mode']=='exam':
+            for p in s['problems']:self.run(sid,p['id'],True,forced=True)
+            with st.db(True) as con:self.reconcile_session(con,sid)
+
     @retry_lifecycle
     def view(self,sid):
         s=st.session(sid)
@@ -241,7 +252,11 @@ class Lab:
         if sid in self.timers:self.timers.pop(sid).cancel()
         with st.db(True) as con:self.reconcile_session(con,sid)
         return self.view(sid)
-    def job(self,sid,kind,fn):
+
+    @retry_lifecycle
+    def job(self, sid, kind, fn):
+        if self.closed:
+            raise ValueError('종료 중에는 새 작업을 시작할 수 없습니다.')
         jid=uuid.uuid4().hex;cancel=threading.Event();j={'id':jid,'sid':sid,'kind':kind,'status':'queued','created':st.now(),'text':'','error':None,'result':None}
         with st.db(True) as con:con.execute('INSERT INTO jobs VALUES (?,?,?)',(jid,sid,st.dump(j)))
         def update(**change):
@@ -251,12 +266,34 @@ class Lab:
                     con.execute('UPDATE jobs SET state=? WHERE id=?',(st.dump(j),jid))
                     if kind=='java' and j['status'] in {'completed','failed'}:self.reconcile_session(con,sid)
         def work():
-            update(status='running')
             try:
-                result=fn(lambda text:update(text=text[-40000:]),cancel);update(status='completed',result=result)
-            except Exception as exc:update(status='failed',error=str(exc)[:1000])
-            finally:self.jobs.pop(jid,None)
-        self.jobs[jid]=cancel;threading.Thread(target=work,daemon=True).start();return {'job_id':jid}
+                update(status='running')
+                result = fn(lambda text: update(text=text[-40000:]), cancel)
+                update(status='completed', result=result)
+            except Exception as exc:
+                update(status='failed', error=str(exc)[:1000])
+            finally:
+                with self.retry_lock:
+                    self.jobs.pop(jid, None)
+
+        self.jobs[jid] = cancel
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except Exception as exc:
+            self.jobs.pop(jid, None)
+            update(status='failed', error=str(exc)[:1000])
+            raise
+        return {'job_id': jid}
+
+    def cancel_job(self, jid):
+        self.get_job(jid)  # Preserve the error for an unknown job, even after restart.
+        with self.retry_lock:
+            cancel = self.jobs.get(jid)
+        if cancel is None:
+            return False
+        cancel.set()
+        return True
+
     def get_job(self,jid):
         with st.db() as con:r=con.execute('SELECT state FROM jobs WHERE id=?',(jid,)).fetchone()
         if not r:raise ValueError('작업을 찾을 수 없습니다.')
@@ -526,8 +563,23 @@ class Lab:
         p=validate_problem(d)
         with st.db(True) as con:con.execute('INSERT INTO problems VALUES (?,?)',(p['id'],st.dump(p)))
         return public_problem(p)
+
     def close(self):
-        for timer in self.timers.values():timer.cancel()
-        for cancel in self.jobs.values():cancel.set()
-        for tool in [self.codex,self.ide]:
-            if tool.rpc:tool.rpc.close()
+        # A worker may finish and remove itself as soon as we signal it.
+        with self.retry_lock:
+            if self.closed:
+                return
+            self.closed = True
+            timers = tuple(self.timers.values())
+            self.timers.clear()
+            cancellations = tuple(self.jobs.values())
+        for timer in timers:
+            timer.cancel()
+        for cancel in cancellations:
+            cancel.set()
+        try:
+            if self.codex.rpc:
+                self.codex.rpc.close()
+        finally:
+            if self.ide.rpc:
+                self.ide.rpc.close()

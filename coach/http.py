@@ -1,7 +1,6 @@
 import json
 import mimetypes
 import re
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -107,9 +106,7 @@ def post(h,lab,path):
                 result=save_review(d['sid'],d)
             elif path=='/api/v2/chat':result=lab.chat(d['sid'],d)
             elif path=='/api/v2/cancel':
-                job=lab.get_job(d['job_id']);cancel=lab.jobs.get(d['job_id'])
-                if cancel:cancel.set()
-                result={'cancel_requested':bool(cancel)}
+                result = {'cancel_requested': lab.cancel_job(d['job_id'])}
             elif path=='/api/v2/import-problem':result=lab.import_problem(d)
             elif path=='/api/v2/ide':
                 s=st.session(d['sid'])
